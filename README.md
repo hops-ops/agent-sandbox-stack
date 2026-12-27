@@ -48,7 +48,7 @@ Verified images and APIs:
 | Core API | `agents.x-k8s.io/v1beta1` |
 | Extensions API | `extensions.agents.x-k8s.io/v1beta1` |
 
-`spec.version` selects the controller and router image tags. CRDs and RBAC are vendored from the v1.0.15 manifests under `manifests/v1.0.15/`.
+`spec.version` selects the controller and router image tags. CRDs and RBAC are vendored from the v1.0.15 manifests under `manifests/v1.0.15/`. Extension CRDs stay installed if `spec.extensions.enabled` is later set to false, so existing claims, templates, and warm pools are not cascade-deleted.
 
 ## Getting Started
 
@@ -98,7 +98,7 @@ spec:
 When `spec.networkPolicy.enabled` is true, the stack creates a namespace NetworkPolicy and sets matching `SandboxTemplate.spec.networkPolicy` rules:
 
 - Ingress from the controller namespace
-- DNS egress on TCP/UDP 53
+- DNS egress on TCP/UDP 53 to the `kube-system` namespace
 - Public internet egress excluding `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, and `169.254.169.254/32`
 - Any extra CIDRs in `spec.networkPolicy.egressCIDRs`
 

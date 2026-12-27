@@ -131,6 +131,13 @@ _items = [
                     spec.forProvider.manifest.kind = "NetworkPolicy"
                     spec.forProvider.manifest.spec.egress = [
                         {
+                            to = [
+                                {
+                                    namespaceSelector = {
+                                        matchLabels = {"kubernetes.io/metadata.name" = "kube-system"}
+                                    }
+                                }
+                            ]
                             ports = [
                                 {protocol = "UDP", port = 53}
                                 {protocol = "TCP", port = 53}

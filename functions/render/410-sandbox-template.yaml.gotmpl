@@ -26,8 +26,8 @@ spec:
       apiVersion: extensions.agents.x-k8s.io/v1beta1
       kind: SandboxTemplate
       metadata:
-        name: {{ $t.name }}
-        namespace: {{ $state.sandboxNamespace }}
+        name: {{ $t.name | quote }}
+        namespace: {{ $state.sandboxNamespace | quote }}
         labels: {{ $state.labels | toJson }}
       spec:
         podTemplate:
@@ -43,7 +43,7 @@ spec:
               {{- toYaml $t.tolerations | nindent 14 }}
             {{- end }}
             containers:
-            - name: {{ $t.containerName }}
+            - name: {{ $t.containerName | quote }}
               image: {{ $t.image | quote }}
               {{- if $t.command }}
               command:
@@ -63,7 +63,11 @@ spec:
                   kubernetes.io/metadata.name: {{ $state.namespace | quote }}
           egress:
           {{- if $np.allowDNS }}
-          - ports:
+          - to:
+            - namespaceSelector:
+                matchLabels:
+                  kubernetes.io/metadata.name: kube-system
+            ports:
             - protocol: UDP
               port: 53
             - protocol: TCP
@@ -85,6 +89,6 @@ spec:
           {{- end }}
         {{- end }}
   providerConfigRef:
-    name: {{ $state.kubernetesProviderConfigRef.name }}
+    name: {{ $state.kubernetesProviderConfigRef.name | quote }}
     kind: {{ $state.kubernetesProviderConfigRef.kind }}
 {{- end }}

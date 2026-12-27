@@ -27,7 +27,7 @@ spec:
       kind: NetworkPolicy
       metadata:
         name: agent-sandbox-isolation
-        namespace: {{ $state.sandboxNamespace }}
+        namespace: {{ $state.sandboxNamespace | quote }}
         labels: {{ $state.labels | toJson }}
       spec:
         podSelector: {}
@@ -41,7 +41,11 @@ spec:
                 kubernetes.io/metadata.name: {{ $state.namespace | quote }}
         egress:
         {{- if $np.allowDNS }}
-        - ports:
+        - to:
+          - namespaceSelector:
+              matchLabels:
+                kubernetes.io/metadata.name: kube-system
+          ports:
           - protocol: UDP
             port: 53
           - protocol: TCP
@@ -62,6 +66,6 @@ spec:
               cidr: {{ . | quote }}
         {{- end }}
   providerConfigRef:
-    name: {{ $state.kubernetesProviderConfigRef.name }}
+    name: {{ $state.kubernetesProviderConfigRef.name | quote }}
     kind: {{ $state.kubernetesProviderConfigRef.kind }}
 {{- end }}

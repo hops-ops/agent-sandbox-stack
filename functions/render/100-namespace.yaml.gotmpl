@@ -18,13 +18,13 @@ spec:
       apiVersion: v1
       kind: Namespace
       metadata:
-        name: {{ $state.namespace }}
+        name: {{ $state.namespace | quote }}
         labels: {{ $state.labels | toJson }}
   providerConfigRef:
-    name: {{ $state.kubernetesProviderConfigRef.name }}
+    name: {{ $state.kubernetesProviderConfigRef.name | quote }}
     kind: {{ $state.kubernetesProviderConfigRef.kind }}
 
-{{- if $state.sandboxNamespaceNeeded }}
+{{- if and $state.sandboxNamespaceNeeded (ne $state.sandboxNamespace $state.namespace) }}
 ---
 apiVersion: kubernetes.m.crossplane.io/v1alpha1
 kind: Object
@@ -40,9 +40,9 @@ spec:
       apiVersion: v1
       kind: Namespace
       metadata:
-        name: {{ $state.sandboxNamespace }}
+        name: {{ $state.sandboxNamespace | quote }}
         labels: {{ $state.labels | toJson }}
   providerConfigRef:
-    name: {{ $state.kubernetesProviderConfigRef.name }}
+    name: {{ $state.kubernetesProviderConfigRef.name | quote }}
     kind: {{ $state.kubernetesProviderConfigRef.kind }}
 {{- end }}

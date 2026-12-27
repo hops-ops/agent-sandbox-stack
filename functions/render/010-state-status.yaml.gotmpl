@@ -30,8 +30,10 @@
   "namespaceReady" $nsReady
 ) }}
 
+{{- $ready := and $deployReady $nsReady }}
+
 {{- $state = set $state "status" (dict
-  "ready" false
+  "ready" $ready
   "version" $state.version
   "namespace" $state.namespace
   "sandboxNamespace" $state.sandboxNamespace

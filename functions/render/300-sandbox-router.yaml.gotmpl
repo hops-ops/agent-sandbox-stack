@@ -26,7 +26,7 @@ spec:
           app.kubernetes.io/component: sandbox-router
       automountServiceAccountToken: false
   providerConfigRef:
-    name: {{ $state.kubernetesProviderConfigRef.name }}
+    name: {{ $state.kubernetesProviderConfigRef.name | quote }}
     kind: {{ $state.kubernetesProviderConfigRef.kind }}
 ---
 apiVersion: kubernetes.m.crossplane.io/v1alpha1
@@ -57,7 +57,7 @@ spec:
         - list
         - watch
   providerConfigRef:
-    name: {{ $state.kubernetesProviderConfigRef.name }}
+    name: {{ $state.kubernetesProviderConfigRef.name | quote }}
     kind: {{ $state.kubernetesProviderConfigRef.kind }}
 ---
 apiVersion: kubernetes.m.crossplane.io/v1alpha1
@@ -87,7 +87,7 @@ spec:
         name: sandbox-router
         namespace: {{ $state.namespace }}
   providerConfigRef:
-    name: {{ $state.kubernetesProviderConfigRef.name }}
+    name: {{ $state.kubernetesProviderConfigRef.name | quote }}
     kind: {{ $state.kubernetesProviderConfigRef.kind }}
 ---
 apiVersion: kubernetes.m.crossplane.io/v1alpha1
@@ -120,7 +120,7 @@ spec:
           targetPort: proxy
           protocol: TCP
   providerConfigRef:
-    name: {{ $state.kubernetesProviderConfigRef.name }}
+    name: {{ $state.kubernetesProviderConfigRef.name | quote }}
     kind: {{ $state.kubernetesProviderConfigRef.kind }}
 ---
 apiVersion: kubernetes.m.crossplane.io/v1alpha1
@@ -149,7 +149,7 @@ spec:
             app.kubernetes.io/name: sandbox-router
             app.kubernetes.io/component: sandbox-router
   providerConfigRef:
-    name: {{ $state.kubernetesProviderConfigRef.name }}
+    name: {{ $state.kubernetesProviderConfigRef.name | quote }}
     kind: {{ $state.kubernetesProviderConfigRef.kind }}
 ---
 apiVersion: kubernetes.m.crossplane.io/v1alpha1
@@ -167,7 +167,7 @@ spec:
       kind: NetworkPolicy
       metadata:
         name: sandbox-router
-        namespace: {{ $state.namespace }}
+        namespace: {{ $state.namespace | quote }}
         labels:
           app.kubernetes.io/name: sandbox-router
           app.kubernetes.io/component: sandbox-router
@@ -181,7 +181,15 @@ spec:
         - Egress
         ingress:
         - from:
+          {{- if $state.networkPolicy.enabled }}
+          {{- range $state.sandboxRouter.allowedIngressNamespaces }}
+          - namespaceSelector:
+              matchLabels:
+                kubernetes.io/metadata.name: {{ . | quote }}
+          {{- end }}
+          {{- else }}
           - namespaceSelector: {}
+          {{- end }}
           ports:
           - protocol: TCP
             port: 8080
@@ -196,7 +204,11 @@ spec:
           - protocol: TCP
             port: 8081
         egress:
-        - ports:
+        - to:
+          - namespaceSelector:
+              matchLabels:
+                kubernetes.io/metadata.name: kube-system
+          ports:
           - protocol: UDP
             port: 53
           - protocol: TCP
@@ -220,6 +232,6 @@ spec:
           - protocol: TCP
             port: 6443
   providerConfigRef:
-    name: {{ $state.kubernetesProviderConfigRef.name }}
+    name: {{ $state.kubernetesProviderConfigRef.name | quote }}
     kind: {{ $state.kubernetesProviderConfigRef.kind }}
 {{- end }}

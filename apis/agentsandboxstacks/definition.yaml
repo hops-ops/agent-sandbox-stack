@@ -87,6 +87,11 @@ spec:
                     description: Router container resources. Defaults to the upstream deploy values.
                     type: object
                     x-kubernetes-preserve-unknown-fields: true
+                  allowedIngressNamespaces:
+                    description: Namespaces allowed to reach the router proxy port. When networkPolicy isolation is enabled and this list is empty, defaults to the controller and sandbox namespaces.
+                    type: array
+                    items:
+                      type: string
               sandboxNamespace:
                 description: Namespace for optional SandboxTemplate, SandboxWarmPool, and NetworkPolicy resources. Defaults to agent-sandboxes.
                 type: string

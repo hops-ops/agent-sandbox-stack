@@ -3,7 +3,6 @@
 # Agent Sandbox CRDs from the v1.0.15 sandbox-with-extensions release manifest.
 #
 
-{{- if $state.extensions.enabled }}
 ---
 apiVersion: kubernetes.m.crossplane.io/v1alpha1
 kind: Object
@@ -293,9 +292,8 @@ spec:
           subresources:
             status: {}
   providerConfigRef:
-    name: {{ $state.kubernetesProviderConfigRef.name }}
+    name: {{ $state.kubernetesProviderConfigRef.name | quote }}
     kind: {{ $state.kubernetesProviderConfigRef.kind }}
-{{- end }}
 ---
 apiVersion: kubernetes.m.crossplane.io/v1alpha1
 kind: Object
@@ -4500,9 +4498,8 @@ spec:
           subresources:
             status: {}
   providerConfigRef:
-    name: {{ $state.kubernetesProviderConfigRef.name }}
+    name: {{ $state.kubernetesProviderConfigRef.name | quote }}
     kind: {{ $state.kubernetesProviderConfigRef.kind }}
-{{- if $state.extensions.enabled }}
 ---
 apiVersion: kubernetes.m.crossplane.io/v1alpha1
 kind: Object
@@ -8821,10 +8818,8 @@ spec:
           storage: true
           subresources: {}
   providerConfigRef:
-    name: {{ $state.kubernetesProviderConfigRef.name }}
+    name: {{ $state.kubernetesProviderConfigRef.name | quote }}
     kind: {{ $state.kubernetesProviderConfigRef.kind }}
-{{- end }}
-{{- if $state.extensions.enabled }}
 ---
 apiVersion: kubernetes.m.crossplane.io/v1alpha1
 kind: Object
@@ -8935,6 +8930,5 @@ spec:
               statusReplicasPath: .status.replicas
             status: {}
   providerConfigRef:
-    name: {{ $state.kubernetesProviderConfigRef.name }}
+    name: {{ $state.kubernetesProviderConfigRef.name | quote }}
     kind: {{ $state.kubernetesProviderConfigRef.kind }}
-{{- end }}

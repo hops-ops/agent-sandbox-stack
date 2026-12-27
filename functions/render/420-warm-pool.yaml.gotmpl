@@ -19,16 +19,16 @@ spec:
       apiVersion: extensions.agents.x-k8s.io/v1beta1
       kind: SandboxWarmPool
       metadata:
-        name: {{ $state.warmPool.name }}
-        namespace: {{ $state.sandboxNamespace }}
+        name: {{ $state.warmPool.name | quote }}
+        namespace: {{ $state.sandboxNamespace | quote }}
         labels: {{ $state.labels | toJson }}
       spec:
         replicas: {{ $state.warmPool.replicas }}
         sandboxTemplateRef:
-          name: {{ $state.sandboxTemplate.name }}
+          name: {{ $state.sandboxTemplate.name | quote }}
         updateStrategy:
           type: {{ $state.warmPool.updateStrategy | quote }}
   providerConfigRef:
-    name: {{ $state.kubernetesProviderConfigRef.name }}
+    name: {{ $state.kubernetesProviderConfigRef.name | quote }}
     kind: {{ $state.kubernetesProviderConfigRef.kind }}
 {{- end }}

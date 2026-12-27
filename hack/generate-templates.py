@@ -33,7 +33,7 @@ spec:
     manifest:
 {manifest}
   providerConfigRef:
-    name: {{{{ $state.kubernetesProviderConfigRef.name }}}}
+    name: {{{{ $state.kubernetesProviderConfigRef.name | quote }}}}
     kind: {{{{ $state.kubernetesProviderConfigRef.kind }}}}
 """
 
@@ -104,7 +104,10 @@ def generate_controller() -> None:
         wrapped = wrap(rid, manifest)
         is_extension = name in extension_kinds
         target = crd_parts if kind == "CustomResourceDefinition" else controller_parts
-        if is_extension:
+        # Keep extension CRDs installed even if the controller flag is later
+        # disabled. Deleting those CRDs would cascade-delete claims, templates,
+        # and warm pools across the cluster.
+        if is_extension and kind != "CustomResourceDefinition":
             target.append("{{- if $state.extensions.enabled }}\n")
             target.append(wrapped)
             target.append("{{- end }}\n")
@@ -113,6 +116,93 @@ def generate_controller() -> None:
 
     (RENDER / "200-crds.yaml.gotmpl").write_text("".join(crd_parts))
     (RENDER / "210-controller.yaml.gotmpl").write_text("".join(controller_parts))
+
+
+def router_network_policy() -> str:
+    return """---
+apiVersion: kubernetes.m.crossplane.io/v1alpha1
+kind: Object
+metadata:
+  name: {{ $state.name }}-networkpolicy-sandbox-router
+  annotations:
+    {{ setResourceNameAnnotation "networkpolicy-sandbox-router" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  managementPolicies: {{ $state.managementPolicies | toJson }}
+  forProvider:
+    manifest:
+      apiVersion: networking.k8s.io/v1
+      kind: NetworkPolicy
+      metadata:
+        name: sandbox-router
+        namespace: {{ $state.namespace | quote }}
+        labels:
+          app.kubernetes.io/name: sandbox-router
+          app.kubernetes.io/component: sandbox-router
+      spec:
+        podSelector:
+          matchLabels:
+            app.kubernetes.io/name: sandbox-router
+            app.kubernetes.io/component: sandbox-router
+        policyTypes:
+        - Ingress
+        - Egress
+        ingress:
+        - from:
+          {{- if $state.networkPolicy.enabled }}
+          {{- range $state.sandboxRouter.allowedIngressNamespaces }}
+          - namespaceSelector:
+              matchLabels:
+                kubernetes.io/metadata.name: {{ . | quote }}
+          {{- end }}
+          {{- else }}
+          - namespaceSelector: {}
+          {{- end }}
+          ports:
+          - protocol: TCP
+            port: 8080
+        - from:
+          - namespaceSelector:
+              matchLabels:
+                kubernetes.io/metadata.name: monitoring
+          ports:
+          - protocol: TCP
+            port: 9090
+        - ports:
+          - protocol: TCP
+            port: 8081
+        egress:
+        - to:
+          - namespaceSelector:
+              matchLabels:
+                kubernetes.io/metadata.name: kube-system
+          ports:
+          - protocol: UDP
+            port: 53
+          - protocol: TCP
+            port: 53
+        - to:
+          - namespaceSelector: {}
+            podSelector:
+              matchExpressions:
+              - key: agents.x-k8s.io/sandbox-name-hash
+                operator: Exists
+          ports:
+          - protocol: TCP
+        - to:
+          - namespaceSelector: {}
+          ports:
+          - protocol: TCP
+            port: 4317
+        - ports:
+          - protocol: TCP
+            port: 443
+          - protocol: TCP
+            port: 6443
+  providerConfigRef:
+    name: {{ $state.kubernetesProviderConfigRef.name | quote }}
+    kind: {{ $state.kubernetesProviderConfigRef.kind }}
+"""
 
 
 def generate_router() -> None:
@@ -138,6 +228,9 @@ def generate_router() -> None:
             kind = doc["kind"]
             name = doc["metadata"]["name"]
             rid = resource_id(kind, name)
+            if kind == "NetworkPolicy" and name == "sandbox-router":
+                parts.append(router_network_policy())
+                continue
             manifest = rewrite_namespace(dump_doc(doc))
             parts.append(wrap(rid, manifest))
 

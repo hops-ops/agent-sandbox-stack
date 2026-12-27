@@ -18,7 +18,8 @@
 {{- $clusterName := $spec.clusterName | default $name }}
 {{- $namespace := $spec.namespace | default "agent-sandbox-system" }}
 {{- $sandboxNamespace := $spec.sandboxNamespace | default "agent-sandboxes" }}
-{{- $managementPolicies := $spec.managementPolicies | default (list "*") }}
+{{- $managementPolicies := list "*" }}
+{{- if hasKey $spec "managementPolicies" }}{{- $managementPolicies = $spec.managementPolicies }}{{- end }}
 # renovate: datasource=github-releases depName=kubernetes-sigs/agent-sandbox
 {{- $version := $spec.version | default "v1.0.15" }}
 {{- $replicas := 1 }}
@@ -108,6 +109,14 @@
 {{- if hasKey $np "denyIMDS" }}{{- $denyIMDS = $np.denyIMDS }}{{- end }}
 {{- $egressCIDRs := $np.egressCIDRs | default list }}
 
+{{- $routerAllowedIngress := $router.allowedIngressNamespaces | default list }}
+{{- if and $npEnabled (eq (len $routerAllowedIngress) 0) }}
+  {{- $routerAllowedIngress = list $namespace }}
+  {{- if ne $sandboxNamespace $namespace }}
+    {{- $routerAllowedIngress = append $routerAllowedIngress $sandboxNamespace }}
+  {{- end }}
+{{- end }}
+
 {{- $sandboxNamespaceNeeded := or $templateEnabled $warmPoolEnabled $npEnabled }}
 
 # ==============================================================================
@@ -136,6 +145,7 @@
     "replicas" $routerReplicas
     "resources" $routerResources
     "image" (printf "registry.k8s.io/agent-sandbox/sandbox-router-go:%s" $version)
+    "allowedIngressNamespaces" $routerAllowedIngress
   )
   "sandboxTemplate" (dict
     "enabled" $templateEnabled
