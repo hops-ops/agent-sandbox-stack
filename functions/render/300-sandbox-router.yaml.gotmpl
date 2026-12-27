@@ -1,0 +1,237 @@
+# code: language=yaml
+#
+# Optional sandbox-router from kubernetes-sigs/agent-sandbox v1.0.15 deploy manifests.
+#
+
+{{- if $state.sandboxRouter.enabled }}
+---
+apiVersion: kubernetes.m.crossplane.io/v1alpha1
+kind: Object
+metadata:
+  name: {{ $state.name }}-serviceaccount-sandbox-router
+  annotations:
+    {{ setResourceNameAnnotation "serviceaccount-sandbox-router" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  managementPolicies: {{ $state.managementPolicies | toJson }}
+  forProvider:
+    manifest:
+      apiVersion: v1
+      kind: ServiceAccount
+      metadata:
+        name: sandbox-router
+        namespace: {{ $state.namespace }}
+        labels:
+          app.kubernetes.io/name: sandbox-router
+          app.kubernetes.io/component: sandbox-router
+      automountServiceAccountToken: false
+  providerConfigRef:
+    name: {{ $state.kubernetesProviderConfigRef.name | quote }}
+    kind: {{ $state.kubernetesProviderConfigRef.kind }}
+---
+apiVersion: kubernetes.m.crossplane.io/v1alpha1
+kind: Object
+metadata:
+  name: {{ $state.name }}-clusterrole-sandbox-router
+  annotations:
+    {{ setResourceNameAnnotation "clusterrole-sandbox-router" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  managementPolicies: {{ $state.managementPolicies | toJson }}
+  forProvider:
+    manifest:
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: ClusterRole
+      metadata:
+        name: sandbox-router
+        labels:
+          app.kubernetes.io/name: sandbox-router
+          app.kubernetes.io/component: sandbox-router
+      rules:
+      - apiGroups:
+        - ''
+        resources:
+        - pods
+        verbs:
+        - get
+        - list
+        - watch
+  providerConfigRef:
+    name: {{ $state.kubernetesProviderConfigRef.name | quote }}
+    kind: {{ $state.kubernetesProviderConfigRef.kind }}
+---
+apiVersion: kubernetes.m.crossplane.io/v1alpha1
+kind: Object
+metadata:
+  name: {{ $state.name }}-clusterrolebinding-sandbox-router
+  annotations:
+    {{ setResourceNameAnnotation "clusterrolebinding-sandbox-router" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  managementPolicies: {{ $state.managementPolicies | toJson }}
+  forProvider:
+    manifest:
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: ClusterRoleBinding
+      metadata:
+        name: sandbox-router
+        labels:
+          app.kubernetes.io/name: sandbox-router
+          app.kubernetes.io/component: sandbox-router
+      roleRef:
+        apiGroup: rbac.authorization.k8s.io
+        kind: ClusterRole
+        name: sandbox-router
+      subjects:
+      - kind: ServiceAccount
+        name: sandbox-router
+        namespace: {{ $state.namespace }}
+  providerConfigRef:
+    name: {{ $state.kubernetesProviderConfigRef.name | quote }}
+    kind: {{ $state.kubernetesProviderConfigRef.kind }}
+---
+apiVersion: kubernetes.m.crossplane.io/v1alpha1
+kind: Object
+metadata:
+  name: {{ $state.name }}-service-sandbox-router-svc
+  annotations:
+    {{ setResourceNameAnnotation "service-sandbox-router-svc" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  managementPolicies: {{ $state.managementPolicies | toJson }}
+  forProvider:
+    manifest:
+      apiVersion: v1
+      kind: Service
+      metadata:
+        name: sandbox-router-svc
+        namespace: {{ $state.namespace }}
+        labels:
+          app.kubernetes.io/name: sandbox-router
+          app.kubernetes.io/component: sandbox-router
+      spec:
+        type: ClusterIP
+        selector:
+          app.kubernetes.io/name: sandbox-router
+          app.kubernetes.io/component: sandbox-router
+        ports:
+        - name: proxy
+          port: 8080
+          targetPort: proxy
+          protocol: TCP
+  providerConfigRef:
+    name: {{ $state.kubernetesProviderConfigRef.name | quote }}
+    kind: {{ $state.kubernetesProviderConfigRef.kind }}
+---
+apiVersion: kubernetes.m.crossplane.io/v1alpha1
+kind: Object
+metadata:
+  name: {{ $state.name }}-poddisruptionbudget-sandbox-router
+  annotations:
+    {{ setResourceNameAnnotation "poddisruptionbudget-sandbox-router" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  managementPolicies: {{ $state.managementPolicies | toJson }}
+  forProvider:
+    manifest:
+      apiVersion: policy/v1
+      kind: PodDisruptionBudget
+      metadata:
+        name: sandbox-router
+        namespace: {{ $state.namespace }}
+        labels:
+          app.kubernetes.io/name: sandbox-router
+          app.kubernetes.io/component: sandbox-router
+      spec:
+        minAvailable: 1
+        selector:
+          matchLabels:
+            app.kubernetes.io/name: sandbox-router
+            app.kubernetes.io/component: sandbox-router
+  providerConfigRef:
+    name: {{ $state.kubernetesProviderConfigRef.name | quote }}
+    kind: {{ $state.kubernetesProviderConfigRef.kind }}
+---
+apiVersion: kubernetes.m.crossplane.io/v1alpha1
+kind: Object
+metadata:
+  name: {{ $state.name }}-networkpolicy-sandbox-router
+  annotations:
+    {{ setResourceNameAnnotation "networkpolicy-sandbox-router" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  managementPolicies: {{ $state.managementPolicies | toJson }}
+  forProvider:
+    manifest:
+      apiVersion: networking.k8s.io/v1
+      kind: NetworkPolicy
+      metadata:
+        name: sandbox-router
+        namespace: {{ $state.namespace | quote }}
+        labels:
+          app.kubernetes.io/name: sandbox-router
+          app.kubernetes.io/component: sandbox-router
+      spec:
+        podSelector:
+          matchLabels:
+            app.kubernetes.io/name: sandbox-router
+            app.kubernetes.io/component: sandbox-router
+        policyTypes:
+        - Ingress
+        - Egress
+        ingress:
+        - from:
+          {{- if $state.networkPolicy.enabled }}
+          {{- range $state.sandboxRouter.allowedIngressNamespaces }}
+          - namespaceSelector:
+              matchLabels:
+                kubernetes.io/metadata.name: {{ . | quote }}
+          {{- end }}
+          {{- else }}
+          - namespaceSelector: {}
+          {{- end }}
+          ports:
+          - protocol: TCP
+            port: 8080
+        - from:
+          - namespaceSelector:
+              matchLabels:
+                kubernetes.io/metadata.name: monitoring
+          ports:
+          - protocol: TCP
+            port: 9090
+        - ports:
+          - protocol: TCP
+            port: 8081
+        egress:
+        - to:
+          - namespaceSelector:
+              matchLabels:
+                kubernetes.io/metadata.name: kube-system
+          ports:
+          - protocol: UDP
+            port: 53
+          - protocol: TCP
+            port: 53
+        - to:
+          - namespaceSelector: {}
+            podSelector:
+              matchExpressions:
+              - key: agents.x-k8s.io/sandbox-name-hash
+                operator: Exists
+          ports:
+          - protocol: TCP
+        - to:
+          - namespaceSelector: {}
+          ports:
+          - protocol: TCP
+            port: 4317
+        - ports:
+          - protocol: TCP
+            port: 443
+          - protocol: TCP
+            port: 6443
+  providerConfigRef:
+    name: {{ $state.kubernetesProviderConfigRef.name | quote }}
+    kind: {{ $state.kubernetesProviderConfigRef.kind }}
+{{- end }}

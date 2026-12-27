@@ -1,0 +1,138 @@
+# code: language=yaml
+#
+# Optional sandbox-router Deployment from upstream v1.0.15 deploy/deployment.yaml.
+# The kustomize base pins :latest; this stack pins sandbox-router-go to spec.version.
+#
+
+{{- if $state.sandboxRouter.enabled }}
+{{- $router := $state.sandboxRouter }}
+---
+apiVersion: kubernetes.m.crossplane.io/v1alpha1
+kind: Object
+metadata:
+  name: {{ $state.name }}-deployment-sandbox-router
+  annotations:
+    {{ setResourceNameAnnotation "deployment-sandbox-router" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  managementPolicies: {{ $state.managementPolicies | toJson }}
+  readiness:
+    policy: DeriveFromCelQuery
+    celQuery: has(object.status.availableReplicas) && object.status.availableReplicas == object.spec.replicas
+  forProvider:
+    manifest:
+      apiVersion: apps/v1
+      kind: Deployment
+      metadata:
+        name: sandbox-router
+        namespace: {{ $state.namespace | quote }}
+        labels:
+          app: sandbox-router
+          app.kubernetes.io/name: sandbox-router
+          app.kubernetes.io/component: sandbox-router
+      spec:
+        replicas: {{ $router.replicas }}
+        selector:
+          matchLabels:
+            app.kubernetes.io/name: sandbox-router
+            app.kubernetes.io/component: sandbox-router
+        template:
+          metadata:
+            labels:
+              app: sandbox-router
+              app.kubernetes.io/name: sandbox-router
+              app.kubernetes.io/component: sandbox-router
+            annotations:
+              prometheus.io/scrape: "true"
+              prometheus.io/port: "9090"
+              prometheus.io/path: "/metrics"
+          spec:
+            serviceAccountName: sandbox-router
+            automountServiceAccountToken: false
+            topologySpreadConstraints:
+            - maxSkew: 1
+              topologyKey: topology.kubernetes.io/zone
+              whenUnsatisfiable: ScheduleAnyway
+              labelSelector:
+                matchLabels:
+                  app.kubernetes.io/name: sandbox-router
+            - maxSkew: 1
+              topologyKey: kubernetes.io/hostname
+              whenUnsatisfiable: ScheduleAnyway
+              labelSelector:
+                matchLabels:
+                  app.kubernetes.io/name: sandbox-router
+            containers:
+            - name: sandbox-router
+              image: {{ $router.image | quote }}
+              imagePullPolicy: IfNotPresent
+              args:
+              - --http-bind-address=:8080
+              - --metrics-bind-address=:9090
+              - --health-probe-bind-address=:8081
+              - --cluster-domain=cluster.local
+              - --proxy-timeout=180s
+              - --upstream-max-retries=3
+              - --cache-enabled=true
+              ports:
+              - name: proxy
+                containerPort: 8080
+                protocol: TCP
+              - name: metrics
+                containerPort: 9090
+                protocol: TCP
+              - name: healthz
+                containerPort: 8081
+                protocol: TCP
+              volumeMounts:
+              - name: kubernetes-api-access
+                mountPath: /var/run/secrets/kubernetes.io/serviceaccount
+                readOnly: true
+              livenessProbe:
+                httpGet:
+                  path: /healthz
+                  port: healthz
+                initialDelaySeconds: 5
+                periodSeconds: 10
+                failureThreshold: 3
+              readinessProbe:
+                httpGet:
+                  path: /readyz
+                  port: healthz
+                initialDelaySeconds: 1
+                periodSeconds: 5
+                failureThreshold: 2
+              resources:
+                {{- toYaml $router.resources | nindent 16 }}
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                runAsNonRoot: true
+                capabilities:
+                  drop: ["ALL"]
+                seccompProfile:
+                  type: RuntimeDefault
+            volumes:
+            - name: kubernetes-api-access
+              projected:
+                defaultMode: 292
+                sources:
+                - serviceAccountToken:
+                    expirationSeconds: 3600
+                    path: token
+                - configMap:
+                    name: kube-root-ca.crt
+                    items:
+                    - key: ca.crt
+                      path: ca.crt
+                - downwardAPI:
+                    items:
+                    - fieldRef:
+                        apiVersion: v1
+                        fieldPath: metadata.namespace
+                      path: namespace
+            terminationGracePeriodSeconds: 45
+  providerConfigRef:
+    name: {{ $state.kubernetesProviderConfigRef.name | quote }}
+    kind: {{ $state.kubernetesProviderConfigRef.kind }}
+{{- end }}
