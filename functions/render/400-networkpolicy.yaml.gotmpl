@@ -1,0 +1,67 @@
+# code: language=yaml
+#
+# Opt-in NetworkPolicy isolation for the sandbox namespace.
+# Denies cluster-internal RFC1918 and IMDS egress while allowing DNS,
+# public internet, and any extra CIDRs declared on the XR.
+#
+
+{{- if $state.networkPolicy.enabled }}
+{{- $np := $state.networkPolicy }}
+{{- $except := list "10.0.0.0/8" "172.16.0.0/12" "192.168.0.0/16" }}
+{{- if $np.denyIMDS }}
+  {{- $except = append $except "169.254.169.254/32" }}
+{{- end }}
+---
+apiVersion: kubernetes.m.crossplane.io/v1alpha1
+kind: Object
+metadata:
+  name: {{ $state.name }}-sandbox-networkpolicy
+  annotations:
+    {{ setResourceNameAnnotation "sandbox-networkpolicy" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  managementPolicies: {{ $state.managementPolicies | toJson }}
+  forProvider:
+    manifest:
+      apiVersion: networking.k8s.io/v1
+      kind: NetworkPolicy
+      metadata:
+        name: agent-sandbox-isolation
+        namespace: {{ $state.sandboxNamespace }}
+        labels: {{ $state.labels | toJson }}
+      spec:
+        podSelector: {}
+        policyTypes:
+        - Ingress
+        - Egress
+        ingress:
+        - from:
+          - namespaceSelector:
+              matchLabels:
+                kubernetes.io/metadata.name: {{ $state.namespace | quote }}
+        egress:
+        {{- if $np.allowDNS }}
+        - ports:
+          - protocol: UDP
+            port: 53
+          - protocol: TCP
+            port: 53
+        {{- end }}
+        {{- if $np.allowInternet }}
+        - to:
+          - ipBlock:
+              cidr: 0.0.0.0/0
+              except:
+              {{- range $except }}
+              - {{ . | quote }}
+              {{- end }}
+        {{- end }}
+        {{- range $np.egressCIDRs }}
+        - to:
+          - ipBlock:
+              cidr: {{ . | quote }}
+        {{- end }}
+  providerConfigRef:
+    name: {{ $state.kubernetesProviderConfigRef.name }}
+    kind: {{ $state.kubernetesProviderConfigRef.kind }}
+{{- end }}

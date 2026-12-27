@@ -1,0 +1,43 @@
+# code: language=yaml
+#
+# Extract observed controller readiness and compute XR status.
+#
+
+{{- $observed := $.observed.resources | default dict }}
+
+{{- $deployEntry := get $observed "deployment-agent-sandbox-controller" | default dict }}
+{{- $deployResource := $deployEntry.resource | default dict }}
+{{- $deployStatus := $deployResource.status | default dict }}
+{{- $deployReady := false }}
+{{- range ($deployStatus.conditions | default list) }}
+  {{- if and (eq .type "Ready") (eq .status "True") }}
+    {{- $deployReady = true }}
+  {{- end }}
+{{- end }}
+
+{{- $nsEntry := get $observed "namespace" | default dict }}
+{{- $nsResource := $nsEntry.resource | default dict }}
+{{- $nsStatus := $nsResource.status | default dict }}
+{{- $nsReady := false }}
+{{- range ($nsStatus.conditions | default list) }}
+  {{- if and (eq .type "Ready") (eq .status "True") }}
+    {{- $nsReady = true }}
+  {{- end }}
+{{- end }}
+
+{{- $state = set $state "observed" (dict
+  "controllerReady" $deployReady
+  "namespaceReady" $nsReady
+) }}
+
+{{- $state = set $state "status" (dict
+  "ready" false
+  "version" $state.version
+  "namespace" $state.namespace
+  "sandboxNamespace" $state.sandboxNamespace
+  "extensionsEnabled" $state.extensions.enabled
+  "sandboxRouterEnabled" $state.sandboxRouter.enabled
+  "warmPoolEnabled" $state.warmPool.enabled
+  "runtimeClassName" $state.sandboxTemplate.runtimeClassName
+  "manifestURL" $state.manifestURL
+) }}

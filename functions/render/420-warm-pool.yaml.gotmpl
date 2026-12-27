@@ -1,0 +1,34 @@
+# code: language=yaml
+#
+# Optional SandboxWarmPool (extensions.agents.x-k8s.io/v1beta1).
+#
+
+{{- if $state.warmPool.enabled }}
+---
+apiVersion: kubernetes.m.crossplane.io/v1alpha1
+kind: Object
+metadata:
+  name: {{ $state.name }}-sandbox-warm-pool
+  annotations:
+    {{ setResourceNameAnnotation "sandbox-warm-pool" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  managementPolicies: {{ $state.managementPolicies | toJson }}
+  forProvider:
+    manifest:
+      apiVersion: extensions.agents.x-k8s.io/v1beta1
+      kind: SandboxWarmPool
+      metadata:
+        name: {{ $state.warmPool.name }}
+        namespace: {{ $state.sandboxNamespace }}
+        labels: {{ $state.labels | toJson }}
+      spec:
+        replicas: {{ $state.warmPool.replicas }}
+        sandboxTemplateRef:
+          name: {{ $state.sandboxTemplate.name }}
+        updateStrategy:
+          type: {{ $state.warmPool.updateStrategy | quote }}
+  providerConfigRef:
+    name: {{ $state.kubernetesProviderConfigRef.name }}
+    kind: {{ $state.kubernetesProviderConfigRef.kind }}
+{{- end }}

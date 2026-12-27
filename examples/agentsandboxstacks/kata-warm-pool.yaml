@@ -1,0 +1,41 @@
+apiVersion: hops.ops.com.ai/v1alpha1
+kind: AgentSandboxStack
+metadata:
+  name: agent-sandbox
+  namespace: default
+spec:
+  clusterName: production-cluster
+  sandboxNamespace: agent-sandboxes
+  sandboxRouter:
+    enabled: true
+  sandboxTemplate:
+    enabled: true
+    runtimeClassName: kata-clh
+    image: registry.k8s.io/agent-sandbox/python-runtime-sandbox:v1.0.15
+    automountServiceAccountToken: false
+    nodeSelector:
+      katacontainers.io/kata-runtime: "true"
+    tolerations:
+    - key: katacontainers.io/kata-runtime
+      operator: Exists
+      effect: NoSchedule
+    resources:
+      requests:
+        cpu: 250m
+        memory: 512Mi
+        ephemeral-storage: 1Gi
+      limits:
+        cpu: "1"
+        memory: 1Gi
+        ephemeral-storage: 2Gi
+  warmPool:
+    enabled: true
+    replicas: 3
+    updateStrategy: Recreate
+  networkPolicy:
+    enabled: true
+    allowDNS: true
+    allowInternet: true
+    denyIMDS: true
+    egressCIDRs:
+    - 203.0.113.0/24

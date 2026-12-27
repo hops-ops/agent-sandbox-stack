@@ -1,0 +1,27 @@
+apiVersion: hops.ops.com.ai/v1alpha1
+kind: AgentSandboxStack
+metadata:
+  name: agent-sandbox
+  namespace: default
+spec:
+  clusterName: staging-cluster
+  version: v1.0.15
+  namespace: agent-sandbox-system
+  replicas: 2
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 256Mi
+  sandboxTemplate:
+    enabled: true
+    name: gvisor-agents
+    runtimeClassName: gvisor
+    image: registry.k8s.io/agent-sandbox/python-runtime-sandbox:v1.0.15
+    automountServiceAccountToken: false
+  warmPool:
+    enabled: true
+    name: gvisor-agents
+    replicas: 1

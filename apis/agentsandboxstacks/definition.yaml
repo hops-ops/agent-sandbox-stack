@@ -1,0 +1,218 @@
+apiVersion: apiextensions.crossplane.io/v2
+kind: CompositeResourceDefinition
+metadata:
+  name: agentsandboxstacks.hops.ops.com.ai
+spec:
+  group: hops.ops.com.ai
+  names:
+    kind: AgentSandboxStack
+    plural: agentsandboxstacks
+  scope: Namespaced
+  versions:
+  - name: v1alpha1
+    referenceable: true
+    served: true
+    schema:
+      openAPIV3Schema:
+        description: AgentSandboxStack installs kubernetes-sigs/agent-sandbox and optional Kata-backed warm pools for isolated AI agents.
+        type: object
+        properties:
+          spec:
+            description: AgentSandboxStackSpec defines the desired state.
+            type: object
+            properties:
+              clusterName:
+                description: Name of the target cluster. Used as default for kubernetesProviderConfigRef.name and resource naming.
+                type: string
+              managementPolicies:
+                description: Management policies for all composed resources. Defaults to ["*"].
+                type: array
+                items:
+                  type: string
+                default:
+                - "*"
+              labels:
+                description: Custom labels applied to all managed resources.
+                type: object
+                additionalProperties:
+                  type: string
+                x-kubernetes-preserve-unknown-fields: true
+              kubernetesProviderConfigRef:
+                description: Reference to the Kubernetes ProviderConfig. Defaults to clusterName.
+                type: object
+                properties:
+                  name:
+                    description: Name of the Kubernetes ProviderConfig.
+                    type: string
+                  kind:
+                    description: Kind of the ProviderConfig. Defaults to ProviderConfig.
+                    type: string
+                    enum:
+                    - ProviderConfig
+                    - ClusterProviderConfig
+              # renovate: datasource=github-releases depName=kubernetes-sigs/agent-sandbox
+              version:
+                description: Agent Sandbox release tag. Defaults to v1.0.15. Controller and router images follow this tag. CRDs and RBAC are vendored from the v1.0.15 release manifests.
+                type: string
+              namespace:
+                description: Controller install namespace. Defaults to agent-sandbox-system.
+                type: string
+              replicas:
+                description: Controller Deployment replicas. Defaults to 1, matching the upstream release manifest.
+                type: integer
+                minimum: 1
+              resources:
+                description: Controller container resource requests and limits. Omitted by default, matching the upstream release manifest.
+                type: object
+                x-kubernetes-preserve-unknown-fields: true
+              extensions:
+                description: SandboxTemplate, SandboxClaim, and SandboxWarmPool support. Enabled by default so warm pools can be declared.
+                type: object
+                properties:
+                  enabled:
+                    description: Install extension CRDs and start the controller with --extensions. Defaults to true.
+                    type: boolean
+              sandboxRouter:
+                description: Optional Go sandbox-router from upstream sandbox-router/deploy.
+                type: object
+                properties:
+                  enabled:
+                    description: Deploy the sandbox-router. Defaults to false.
+                    type: boolean
+                  replicas:
+                    description: Router replicas. Defaults to 2, matching upstream deploy/deployment.yaml.
+                    type: integer
+                    minimum: 1
+                  resources:
+                    description: Router container resources. Defaults to the upstream deploy values.
+                    type: object
+                    x-kubernetes-preserve-unknown-fields: true
+              sandboxNamespace:
+                description: Namespace for optional SandboxTemplate, SandboxWarmPool, and NetworkPolicy resources. Defaults to agent-sandboxes.
+                type: string
+              sandboxTemplate:
+                description: Optional default SandboxTemplate for pre-warmed agent pools.
+                type: object
+                properties:
+                  enabled:
+                    description: Create the default SandboxTemplate. Defaults to false. Enabled automatically when warmPool.enabled is true.
+                    type: boolean
+                  name:
+                    description: SandboxTemplate name. Defaults to default.
+                    type: string
+                  runtimeClassName:
+                    description: Pod runtimeClassName. Defaults to kata-clh. Override for kata-qemu, gvisor, or other RuntimeClasses.
+                    type: string
+                  image:
+                    description: Sandbox container image. Defaults to registry.k8s.io/agent-sandbox/python-runtime-sandbox:v1.0.15.
+                    type: string
+                  command:
+                    description: Optional container command.
+                    type: array
+                    items:
+                      type: string
+                  containerName:
+                    description: Sandbox container name. Defaults to sandbox.
+                    type: string
+                  containerPort:
+                    description: Sandbox container port. Defaults to 8888, matching the upstream Python runtime example.
+                    type: integer
+                  resources:
+                    description: Sandbox container CPU, memory, and ephemeral-storage requests and limits.
+                    type: object
+                    x-kubernetes-preserve-unknown-fields: true
+                  nodeSelector:
+                    description: Node selector for sandbox pods. Set this to match hops-ops/kata-stack node labels.
+                    type: object
+                    additionalProperties:
+                      type: string
+                  tolerations:
+                    description: Tolerations for sandbox pods. Set this to match hops-ops/kata-stack taints.
+                    type: array
+                    items:
+                      type: object
+                      x-kubernetes-preserve-unknown-fields: true
+                  automountServiceAccountToken:
+                    description: automountServiceAccountToken on the sandbox PodSpec. Defaults to false.
+                    type: boolean
+              warmPool:
+                description: Optional SandboxWarmPool that pre-warms Sandboxes from the default SandboxTemplate.
+                type: object
+                properties:
+                  enabled:
+                    description: Create the SandboxWarmPool. Defaults to false.
+                    type: boolean
+                  name:
+                    description: SandboxWarmPool name. Defaults to default.
+                    type: string
+                  replicas:
+                    description: Desired warm pool size. Defaults to 2.
+                    type: integer
+                    minimum: 0
+                  updateStrategy:
+                    description: Warm pool update strategy. Defaults to OnReplenish, matching the upstream CRD default.
+                    type: string
+                    enum:
+                    - Recreate
+                    - OnReplenish
+              networkPolicy:
+                description: Opt-in isolation for the sandbox namespace.
+                type: object
+                properties:
+                  enabled:
+                    description: Create a namespace NetworkPolicy and set SandboxTemplate networkPolicy rules. Defaults to false.
+                    type: boolean
+                  allowDNS:
+                    description: Allow DNS egress on TCP/UDP 53. Defaults to true when isolation is enabled.
+                    type: boolean
+                  allowInternet:
+                    description: Allow public internet egress while denying RFC1918 and IMDS. Defaults to true when isolation is enabled.
+                    type: boolean
+                  denyIMDS:
+                    description: Deny 169.254.169.254/32. Defaults to true when isolation is enabled.
+                    type: boolean
+                  egressCIDRs:
+                    description: Additional egress CIDRs allowed from sandbox pods.
+                    type: array
+                    items:
+                      type: string
+            required:
+            - clusterName
+            x-kubernetes-validations:
+            - rule: "!has(self.warmPool) || !has(self.warmPool.enabled) || !self.warmPool.enabled || !has(self.extensions) || !has(self.extensions.enabled) || self.extensions.enabled"
+              message: spec.extensions.enabled must be true when spec.warmPool.enabled is true
+            - rule: "!has(self.sandboxTemplate) || !has(self.sandboxTemplate.enabled) || !self.sandboxTemplate.enabled || !has(self.extensions) || !has(self.extensions.enabled) || self.extensions.enabled"
+              message: spec.extensions.enabled must be true when spec.sandboxTemplate.enabled is true
+          status:
+            description: AgentSandboxStackStatus defines the observed state.
+            type: object
+            properties:
+              ready:
+                description: Overall readiness of the Agent Sandbox stack.
+                type: boolean
+              version:
+                description: Effective Agent Sandbox version.
+                type: string
+              namespace:
+                description: Controller install namespace.
+                type: string
+              sandboxNamespace:
+                description: Namespace used for templates, warm pools, and isolation policy.
+                type: string
+              extensionsEnabled:
+                description: Whether extension CRDs and the --extensions controller flag are enabled.
+                type: boolean
+              sandboxRouterEnabled:
+                description: Whether the sandbox-router is deployed.
+                type: boolean
+              warmPoolEnabled:
+                description: Whether the default SandboxWarmPool is composed.
+                type: boolean
+              runtimeClassName:
+                description: RuntimeClass applied to the default SandboxTemplate when enabled.
+                type: string
+              manifestURL:
+                description: Upstream release manifest used for the controller install.
+                type: string
+        required:
+        - spec

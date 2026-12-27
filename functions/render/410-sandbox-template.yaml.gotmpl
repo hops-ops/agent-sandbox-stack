@@ -1,0 +1,90 @@
+# code: language=yaml
+#
+# Optional default SandboxTemplate (extensions.agents.x-k8s.io/v1beta1).
+# Kata-first: runtimeClassName defaults to kata-clh.
+#
+
+{{- if $state.sandboxTemplate.enabled }}
+{{- $t := $state.sandboxTemplate }}
+{{- $np := $state.networkPolicy }}
+{{- $except := list "10.0.0.0/8" "172.16.0.0/12" "192.168.0.0/16" }}
+{{- if $np.denyIMDS }}
+  {{- $except = append $except "169.254.169.254/32" }}
+{{- end }}
+---
+apiVersion: kubernetes.m.crossplane.io/v1alpha1
+kind: Object
+metadata:
+  name: {{ $state.name }}-sandbox-template
+  annotations:
+    {{ setResourceNameAnnotation "sandbox-template" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  managementPolicies: {{ $state.managementPolicies | toJson }}
+  forProvider:
+    manifest:
+      apiVersion: extensions.agents.x-k8s.io/v1beta1
+      kind: SandboxTemplate
+      metadata:
+        name: {{ $t.name }}
+        namespace: {{ $state.sandboxNamespace }}
+        labels: {{ $state.labels | toJson }}
+      spec:
+        podTemplate:
+          spec:
+            runtimeClassName: {{ $t.runtimeClassName | quote }}
+            automountServiceAccountToken: {{ $t.automountServiceAccountToken }}
+            {{- if $t.nodeSelector }}
+            nodeSelector:
+              {{- toYaml $t.nodeSelector | nindent 14 }}
+            {{- end }}
+            {{- if $t.tolerations }}
+            tolerations:
+              {{- toYaml $t.tolerations | nindent 14 }}
+            {{- end }}
+            containers:
+            - name: {{ $t.containerName }}
+              image: {{ $t.image | quote }}
+              {{- if $t.command }}
+              command:
+                {{- toYaml $t.command | nindent 16 }}
+              {{- end }}
+              ports:
+              - containerPort: {{ $t.containerPort }}
+              resources:
+                {{- toYaml $t.resources | nindent 16 }}
+        {{- if $np.enabled }}
+        networkPolicyManagement: Managed
+        networkPolicy:
+          ingress:
+          - from:
+            - namespaceSelector:
+                matchLabels:
+                  kubernetes.io/metadata.name: {{ $state.namespace | quote }}
+          egress:
+          {{- if $np.allowDNS }}
+          - ports:
+            - protocol: UDP
+              port: 53
+            - protocol: TCP
+              port: 53
+          {{- end }}
+          {{- if $np.allowInternet }}
+          - to:
+            - ipBlock:
+                cidr: 0.0.0.0/0
+                except:
+                {{- range $except }}
+                - {{ . | quote }}
+                {{- end }}
+          {{- end }}
+          {{- range $np.egressCIDRs }}
+          - to:
+            - ipBlock:
+                cidr: {{ . | quote }}
+          {{- end }}
+        {{- end }}
+  providerConfigRef:
+    name: {{ $state.kubernetesProviderConfigRef.name }}
+    kind: {{ $state.kubernetesProviderConfigRef.kind }}
+{{- end }}

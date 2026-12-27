@@ -1,0 +1,290 @@
+# code: language=yaml
+#
+# Agent Sandbox controller, RBAC, and Service from the v1.0.15 release manifest.
+#
+
+---
+apiVersion: kubernetes.m.crossplane.io/v1alpha1
+kind: Object
+metadata:
+  name: {{ $state.name }}-serviceaccount-agent-sandbox-controller
+  annotations:
+    {{ setResourceNameAnnotation "serviceaccount-agent-sandbox-controller" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  managementPolicies: {{ $state.managementPolicies | toJson }}
+  forProvider:
+    manifest:
+      apiVersion: v1
+      kind: ServiceAccount
+      metadata:
+        labels:
+          app: agent-sandbox-controller
+        name: agent-sandbox-controller
+        namespace: {{ $state.namespace }}
+  providerConfigRef:
+    name: {{ $state.kubernetesProviderConfigRef.name }}
+    kind: {{ $state.kubernetesProviderConfigRef.kind }}
+---
+apiVersion: kubernetes.m.crossplane.io/v1alpha1
+kind: Object
+metadata:
+  name: {{ $state.name }}-clusterrole-agent-sandbox-controller
+  annotations:
+    {{ setResourceNameAnnotation "clusterrole-agent-sandbox-controller" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  managementPolicies: {{ $state.managementPolicies | toJson }}
+  forProvider:
+    manifest:
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: ClusterRole
+      metadata:
+        name: agent-sandbox-controller
+      rules:
+      - apiGroups:
+        - ''
+        resources:
+        - persistentvolumeclaims
+        - pods
+        - services
+        verbs:
+        - create
+        - delete
+        - get
+        - list
+        - patch
+        - update
+        - watch
+      - apiGroups:
+        - ''
+        - events.k8s.io
+        resources:
+        - events
+        verbs:
+        - create
+        - patch
+      - apiGroups:
+        - agents.x-k8s.io
+        resources:
+        - sandboxes
+        verbs:
+        - create
+        - delete
+        - get
+        - list
+        - patch
+        - update
+        - watch
+      - apiGroups:
+        - agents.x-k8s.io
+        resources:
+        - sandboxes/finalizers
+        - sandboxes/status
+        verbs:
+        - get
+        - patch
+        - update
+      - apiGroups:
+        - coordination.k8s.io
+        resources:
+        - leases
+        verbs:
+        - create
+        - get
+        - list
+        - patch
+        - update
+        - watch
+  providerConfigRef:
+    name: {{ $state.kubernetesProviderConfigRef.name }}
+    kind: {{ $state.kubernetesProviderConfigRef.kind }}
+{{- if $state.extensions.enabled }}
+---
+apiVersion: kubernetes.m.crossplane.io/v1alpha1
+kind: Object
+metadata:
+  name: {{ $state.name }}-clusterrole-agent-sandbox-controller-extensions
+  annotations:
+    {{ setResourceNameAnnotation "clusterrole-agent-sandbox-controller-extensions" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  managementPolicies: {{ $state.managementPolicies | toJson }}
+  forProvider:
+    manifest:
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: ClusterRole
+      metadata:
+        name: agent-sandbox-controller-extensions
+      rules:
+      - apiGroups:
+        - ''
+        resources:
+        - pods
+        verbs:
+        - get
+        - list
+        - patch
+        - update
+        - watch
+      - apiGroups:
+        - ''
+        - events.k8s.io
+        resources:
+        - events
+        verbs:
+        - create
+        - patch
+        - update
+      - apiGroups:
+        - agents.x-k8s.io
+        resources:
+        - sandboxes
+        verbs:
+        - create
+        - delete
+        - get
+        - list
+        - patch
+        - update
+        - watch
+      - apiGroups:
+        - coordination.k8s.io
+        resources:
+        - leases
+        verbs:
+        - create
+        - delete
+        - get
+        - list
+        - patch
+        - update
+        - watch
+      - apiGroups:
+        - extensions.agents.x-k8s.io
+        resources:
+        - sandboxclaims
+        - sandboxtemplates
+        - sandboxwarmpools
+        verbs:
+        - create
+        - delete
+        - get
+        - list
+        - patch
+        - update
+        - watch
+      - apiGroups:
+        - extensions.agents.x-k8s.io
+        resources:
+        - sandboxclaims/finalizers
+        - sandboxclaims/status
+        - sandboxtemplates/finalizers
+        - sandboxwarmpools/finalizers
+        - sandboxwarmpools/status
+        verbs:
+        - get
+        - patch
+        - update
+      - apiGroups:
+        - networking.k8s.io
+        resources:
+        - networkpolicies
+        verbs:
+        - create
+        - delete
+        - get
+        - list
+        - patch
+        - update
+        - watch
+  providerConfigRef:
+    name: {{ $state.kubernetesProviderConfigRef.name }}
+    kind: {{ $state.kubernetesProviderConfigRef.kind }}
+{{- end }}
+---
+apiVersion: kubernetes.m.crossplane.io/v1alpha1
+kind: Object
+metadata:
+  name: {{ $state.name }}-clusterrolebinding-agent-sandbox-controller
+  annotations:
+    {{ setResourceNameAnnotation "clusterrolebinding-agent-sandbox-controller" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  managementPolicies: {{ $state.managementPolicies | toJson }}
+  forProvider:
+    manifest:
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: ClusterRoleBinding
+      metadata:
+        name: agent-sandbox-controller
+      roleRef:
+        apiGroup: rbac.authorization.k8s.io
+        kind: ClusterRole
+        name: agent-sandbox-controller
+      subjects:
+      - kind: ServiceAccount
+        name: agent-sandbox-controller
+        namespace: {{ $state.namespace }}
+  providerConfigRef:
+    name: {{ $state.kubernetesProviderConfigRef.name }}
+    kind: {{ $state.kubernetesProviderConfigRef.kind }}
+{{- if $state.extensions.enabled }}
+---
+apiVersion: kubernetes.m.crossplane.io/v1alpha1
+kind: Object
+metadata:
+  name: {{ $state.name }}-clusterrolebinding-agent-sandbox-controller-extensions
+  annotations:
+    {{ setResourceNameAnnotation "clusterrolebinding-agent-sandbox-controller-extensions" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  managementPolicies: {{ $state.managementPolicies | toJson }}
+  forProvider:
+    manifest:
+      apiVersion: rbac.authorization.k8s.io/v1
+      kind: ClusterRoleBinding
+      metadata:
+        name: agent-sandbox-controller-extensions
+      roleRef:
+        apiGroup: rbac.authorization.k8s.io
+        kind: ClusterRole
+        name: agent-sandbox-controller-extensions
+      subjects:
+      - kind: ServiceAccount
+        name: agent-sandbox-controller
+        namespace: {{ $state.namespace }}
+  providerConfigRef:
+    name: {{ $state.kubernetesProviderConfigRef.name }}
+    kind: {{ $state.kubernetesProviderConfigRef.kind }}
+{{- end }}
+---
+apiVersion: kubernetes.m.crossplane.io/v1alpha1
+kind: Object
+metadata:
+  name: {{ $state.name }}-service-agent-sandbox-controller
+  annotations:
+    {{ setResourceNameAnnotation "service-agent-sandbox-controller" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  managementPolicies: {{ $state.managementPolicies | toJson }}
+  forProvider:
+    manifest:
+      apiVersion: v1
+      kind: Service
+      metadata:
+        labels:
+          app: agent-sandbox-controller
+        name: agent-sandbox-controller
+        namespace: {{ $state.namespace }}
+      spec:
+        ports:
+        - name: metrics
+          port: 8080
+          protocol: TCP
+          targetPort: metrics
+        selector:
+          app: agent-sandbox-controller
+  providerConfigRef:
+    name: {{ $state.kubernetesProviderConfigRef.name }}
+    kind: {{ $state.kubernetesProviderConfigRef.kind }}

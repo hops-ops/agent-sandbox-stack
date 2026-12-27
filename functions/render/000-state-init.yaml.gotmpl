@@ -1,0 +1,168 @@
+# code: language=yaml
+#
+# Initialize $state with spec defaults for AgentSandboxStack.
+#
+# Defaults install kubernetes-sigs/agent-sandbox v1.0.15 from the upstream
+# sandbox-with-extensions release manifest. Warm pools, the sandbox-router,
+# and sandbox NetworkPolicy isolation stay opt-in.
+#
+
+{{- $xr := getCompositeResource . }}
+{{- $spec := $xr.spec | default dict }}
+{{- $metadata := $xr.metadata | default dict }}
+
+# ==============================================================================
+# Core defaults
+# ==============================================================================
+{{- $name := $metadata.name | default "agent-sandbox" }}
+{{- $clusterName := $spec.clusterName | default $name }}
+{{- $namespace := $spec.namespace | default "agent-sandbox-system" }}
+{{- $sandboxNamespace := $spec.sandboxNamespace | default "agent-sandboxes" }}
+{{- $managementPolicies := $spec.managementPolicies | default (list "*") }}
+# renovate: datasource=github-releases depName=kubernetes-sigs/agent-sandbox
+{{- $version := $spec.version | default "v1.0.15" }}
+{{- $replicas := 1 }}
+{{- if hasKey $spec "replicas" }}{{- $replicas = $spec.replicas }}{{- end }}
+{{- $resources := $spec.resources | default dict }}
+{{- $manifestURL := printf "https://github.com/kubernetes-sigs/agent-sandbox/releases/download/%s/sandbox-with-extensions.yaml" $version }}
+{{- $vendoredVersion := "v1.0.15" }}
+
+{{- $defaultLabels := dict
+  "hops.ops.com.ai/managed" "true"
+  (printf "hops.ops.com.ai/%s" (lower $xr.kind)) $name
+}}
+{{- $labels := merge $defaultLabels ($spec.labels | default dict) }}
+
+{{- $k8sProviderConfigRef := $spec.kubernetesProviderConfigRef | default dict }}
+{{- $k8sProviderConfigRef = dict
+  "name" ($k8sProviderConfigRef.name | default $clusterName)
+  "kind" ($k8sProviderConfigRef.kind | default "ProviderConfig")
+}}
+
+# ==============================================================================
+# Extensions, router, template, warm pool, isolation
+# ==============================================================================
+{{- $extensions := $spec.extensions | default dict }}
+{{- $extensionsEnabled := true }}
+{{- if hasKey $extensions "enabled" }}{{- $extensionsEnabled = $extensions.enabled }}{{- end }}
+
+{{- $router := $spec.sandboxRouter | default dict }}
+{{- $routerEnabled := false }}
+{{- if hasKey $router "enabled" }}{{- $routerEnabled = $router.enabled }}{{- end }}
+{{- $routerReplicas := 2 }}
+{{- if hasKey $router "replicas" }}{{- $routerReplicas = $router.replicas }}{{- end }}
+{{- $routerResources := $router.resources | default dict }}
+{{- if not $routerResources }}
+  {{- $routerResources = dict
+    "requests" (dict "cpu" "250m" "memory" "256Mi")
+    "limits" (dict "cpu" "2" "memory" "1Gi")
+  }}
+{{- end }}
+
+{{- $warmPool := $spec.warmPool | default dict }}
+{{- $warmPoolEnabled := false }}
+{{- if hasKey $warmPool "enabled" }}{{- $warmPoolEnabled = $warmPool.enabled }}{{- end }}
+{{- $warmPoolName := $warmPool.name | default "default" }}
+{{- $warmPoolReplicas := 2 }}
+{{- if hasKey $warmPool "replicas" }}{{- $warmPoolReplicas = $warmPool.replicas }}{{- end }}
+{{- $warmPoolStrategy := $warmPool.updateStrategy | default "OnReplenish" }}
+
+{{- $template := $spec.sandboxTemplate | default dict }}
+{{- $templateEnabled := false }}
+{{- if hasKey $template "enabled" }}{{- $templateEnabled = $template.enabled }}{{- end }}
+{{- if $warmPoolEnabled }}{{- $templateEnabled = true }}{{- end }}
+{{- if and $warmPoolEnabled (not $extensionsEnabled) }}
+  {{- fail "spec.extensions.enabled must be true when spec.warmPool.enabled is true" }}
+{{- end }}
+{{- if and $templateEnabled (not $extensionsEnabled) }}
+  {{- fail "spec.extensions.enabled must be true when spec.sandboxTemplate.enabled is true" }}
+{{- end }}
+
+{{- $templateName := $template.name | default "default" }}
+{{- $runtimeClassName := $template.runtimeClassName | default "kata-clh" }}
+{{- $image := $template.image | default (printf "registry.k8s.io/agent-sandbox/python-runtime-sandbox:%s" $version) }}
+{{- $containerName := $template.containerName | default "sandbox" }}
+{{- $containerPort := 8888 }}
+{{- if hasKey $template "containerPort" }}{{- $containerPort = $template.containerPort }}{{- end }}
+{{- $command := $template.command | default list }}
+{{- $templateResources := $template.resources | default dict }}
+{{- if not $templateResources }}
+  {{- $templateResources = dict
+    "requests" (dict "cpu" "250m" "memory" "512Mi" "ephemeral-storage" "1Gi")
+    "limits" (dict "cpu" "1" "memory" "1Gi" "ephemeral-storage" "2Gi")
+  }}
+{{- end }}
+{{- $nodeSelector := $template.nodeSelector | default dict }}
+{{- $tolerations := $template.tolerations | default list }}
+{{- $automount := false }}
+{{- if hasKey $template "automountServiceAccountToken" }}{{- $automount = $template.automountServiceAccountToken }}{{- end }}
+
+{{- $np := $spec.networkPolicy | default dict }}
+{{- $npEnabled := false }}
+{{- if hasKey $np "enabled" }}{{- $npEnabled = $np.enabled }}{{- end }}
+{{- $allowDNS := true }}
+{{- if hasKey $np "allowDNS" }}{{- $allowDNS = $np.allowDNS }}{{- end }}
+{{- $allowInternet := true }}
+{{- if hasKey $np "allowInternet" }}{{- $allowInternet = $np.allowInternet }}{{- end }}
+{{- $denyIMDS := true }}
+{{- if hasKey $np "denyIMDS" }}{{- $denyIMDS = $np.denyIMDS }}{{- end }}
+{{- $egressCIDRs := $np.egressCIDRs | default list }}
+
+{{- $sandboxNamespaceNeeded := or $templateEnabled $warmPoolEnabled $npEnabled }}
+
+# ==============================================================================
+# Initialize $state
+# ==============================================================================
+{{- $state := dict
+  "name" $name
+  "kind" $xr.kind
+  "apiVersion" $xr.apiVersion
+  "clusterName" $clusterName
+  "xrNamespace" ($metadata.namespace | default "default")
+  "namespace" $namespace
+  "sandboxNamespace" $sandboxNamespace
+  "sandboxNamespaceNeeded" $sandboxNamespaceNeeded
+  "version" $version
+  "vendoredVersion" $vendoredVersion
+  "manifestURL" $manifestURL
+  "replicas" $replicas
+  "resources" $resources
+  "managementPolicies" $managementPolicies
+  "labels" $labels
+  "kubernetesProviderConfigRef" $k8sProviderConfigRef
+  "extensions" (dict "enabled" $extensionsEnabled)
+  "sandboxRouter" (dict
+    "enabled" $routerEnabled
+    "replicas" $routerReplicas
+    "resources" $routerResources
+    "image" (printf "registry.k8s.io/agent-sandbox/sandbox-router-go:%s" $version)
+  )
+  "sandboxTemplate" (dict
+    "enabled" $templateEnabled
+    "name" $templateName
+    "runtimeClassName" $runtimeClassName
+    "image" $image
+    "command" $command
+    "containerName" $containerName
+    "containerPort" $containerPort
+    "resources" $templateResources
+    "nodeSelector" $nodeSelector
+    "tolerations" $tolerations
+    "automountServiceAccountToken" $automount
+  )
+  "warmPool" (dict
+    "enabled" $warmPoolEnabled
+    "name" $warmPoolName
+    "replicas" $warmPoolReplicas
+    "updateStrategy" $warmPoolStrategy
+  )
+  "networkPolicy" (dict
+    "enabled" $npEnabled
+    "allowDNS" $allowDNS
+    "allowInternet" $allowInternet
+    "denyIMDS" $denyIMDS
+    "egressCIDRs" $egressCIDRs
+  )
+  "observed" (dict)
+  "status" (dict)
+}}
