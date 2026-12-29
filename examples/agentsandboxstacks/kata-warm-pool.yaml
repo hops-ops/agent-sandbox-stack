@@ -8,6 +8,9 @@ spec:
   sandboxNamespace: agent-sandboxes
   sandboxRouter:
     enabled: true
+  # Nodes come from hops-ops/kata-stack v0.0.2 with karpenter.enabled.
+  # The template selects kata.hops.ops.com.ai/enabled=true and tolerates the
+  # permanent taint kata.hops.ops.com.ai/enabled=true:NoSchedule.
   sandboxTemplate:
     enabled: true
     runtimeClassName: kata-clh

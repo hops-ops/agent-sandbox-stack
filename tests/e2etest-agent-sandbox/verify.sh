@@ -15,18 +15,36 @@ log() {
   printf '%s\n' "$*"
 }
 
-fail() {
-  printf 'FAIL: %s\n' "$*" >&2
-  kubectl -n "$NS" get sandboxwarmpool,sandboxclaim,sandbox,pod,networkpolicy -o wide || true
-  kubectl -n "$NS" describe sandboxwarmpool "$POOL" || true
-  kubectl -n "$NS" get events --sort-by=.lastTimestamp || true
+dump_kata_capacity() {
+  echo "=== pod events ==="
+  kubectl get events -A --sort-by=.lastTimestamp || true
+  echo "=== nodes ==="
   kubectl get nodes -o wide || true
+  echo "=== NodePool and NodeClaim status ==="
   kubectl get nodepool,ec2nodeclass,nodeclaim -o wide || true
   kubectl describe nodepool hops-kata || true
+  kubectl describe nodeclaim -l karpenter.sh/nodepool=hops-kata || true
   kubectl describe ec2nodeclass hops-kata-nested-virt || true
-  kubectl get runtimeclass || true
+  echo "=== Karpenter logs ==="
+  # aws-eks-cluster installs Karpenter in a namespace named after the cluster.
+  kubectl get pods -A -l app.kubernetes.io/name=karpenter -o wide || true
+  kubectl logs -A -l app.kubernetes.io/name=karpenter --tail=200 || true
+  echo "=== sandbox pods ==="
+  kubectl -n "$NS" get sandboxwarmpool,sandbox,pod -o wide || true
+  kubectl -n "$NS" describe pod || true
+  kubectl get runtimeclass "$RUNTIME" -o yaml || true
   kubectl -n kata-system get pods -o wide || true
+}
+
+fail() {
+  printf 'FAIL: %s\n' "$*" >&2
+  dump_kata_capacity
   exit 1
+}
+
+nodeclaim_present() {
+  claims=$(kubectl get nodeclaim -l karpenter.sh/nodepool=hops-kata -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' 2>/dev/null || true)
+  [ -n "$claims" ]
 }
 
 wait_until() {
@@ -49,6 +67,11 @@ pool_ready() {
   [ "$ready" = "$EXPECT_REPLICAS" ]
 }
 
+warm_sandbox_present() {
+  names=$(kubectl -n "$NS" get sandboxes -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' 2>/dev/null || true)
+  [ -n "$names" ]
+}
+
 claim_ready() {
   status=$(kubectl -n "$NS" get sandboxclaim "$CLAIM" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null || true)
   [ "$status" = "True" ]
@@ -56,6 +79,28 @@ claim_ready() {
 
 log "=== wait for Kata RuntimeClass ${RUNTIME} ==="
 wait_until "RuntimeClass ${RUNTIME}" kubectl get runtimeclass "$RUNTIME"
+
+log "=== wait for NodePool hops-kata ==="
+wait_until "NodePool hops-kata" kubectl get nodepool hops-kata
+
+# Karpenter provisions a hops-kata node only after a pending sandbox asks for one.
+log "=== wait for a warm-pool sandbox to request Kata capacity ==="
+wait_until "warm-pool sandbox" warm_sandbox_present
+
+log "=== wait up to 10 minutes for a hops-kata NodeClaim ==="
+i=0
+while [ "$i" -lt 60 ]; do
+  if nodeclaim_present; then
+    log "hops-kata NodeClaim present"
+    kubectl get nodeclaim -l karpenter.sh/nodepool=hops-kata -o wide || true
+    break
+  fi
+  i=$((i + 1))
+  sleep 10
+done
+if ! nodeclaim_present; then
+  fail "no hops-kata NodeClaim appeared within 10 minutes"
+fi
 
 log "=== wait for warm pool ${POOL} readyReplicas=${EXPECT_REPLICAS} ==="
 wait_until "warm pool ready" pool_ready

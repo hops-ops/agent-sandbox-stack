@@ -9,9 +9,9 @@ import models.io.upbound.dev.meta.v1alpha1 as metav1alpha1
 # E2E Test for AgentSandboxStack on AWS
 #
 # Creates an EKS cluster with OSS Karpenter, installs Kata from the released
-# hops-ops/kata-stack v0.0.1 package with nested-virtualization nodes, applies
-# AgentSandboxStack with a Kata warm pool and NetworkPolicy, then claims a
-# sandbox and proves the workload ran in a Kata microVM.
+# hops-ops/kata-stack v0.0.2 package with its Karpenter nested-virt nodes,
+# applies AgentSandboxStack with a Kata warm pool and NetworkPolicy, then
+# claims a sandbox and proves the workload ran in a Kata microVM.
 #
 # Run: make e2e
 # ==============================================================================
@@ -34,28 +34,7 @@ _now = str(int(math.floor(datetime.ticks())))
 _test_name = "e2e-asb-" + _now
 _namespace = "default"
 _node_role = _test_name + "-node"
-
-# kata-stack v0.0.1 NodePool sets restricted label karpenter.sh/nodepool and
-# omits AL2023 kvm userData. Until that repo's PR package is published, the
-# e2e installs kata-deploy through KataStack and provisions nested-virt nodes
-# with the node setup from hops-ops/kata-stack#3.
-_kata_userdata = """MIME-Version: 1.0
-Content-Type: multipart/mixed; boundary="HOPSKATA"
-
---HOPSKATA
-Content-Type: text/x-shellscript; charset="us-ascii"
-
-#!/bin/bash
-set -euxo pipefail
-modprobe kvm || true
-modprobe kvm_intel || true
-cat >/etc/modules-load.d/kata-kvm.conf <<'EOF'
-kvm
-kvm_intel
-EOF
-
---HOPSKATA--
-"""
+_node_pool = "hops-kata"
 
 _items = [
     metav1alpha1.E2ETest {
@@ -131,7 +110,7 @@ _items = [
                     kind = "Configuration"
                     metadata.name = "hops-ops-kata-stack"
                     # renovate: datasource=github-releases depName=hops-ops/kata-stack
-                    spec.package = "ghcr.io/hops-ops/kata-stack:v0.0.1"
+                    spec.package = "ghcr.io/hops-ops/kata-stack:v0.0.2"
                 }
             ]
 
@@ -307,27 +286,39 @@ _items = [
                     }
                     spec = {
                         clusterName = _test_name
+                        namespace = "kata-system"
                         labels = {
                             "hops.ops.com.ai/e2etest" = "true"
                             "hops.ops.com.ai/test-run" = _now
                         }
-                        deploymentMode = "daemonset"
-                        nodeSelector = {
-                            "kata.hops.ops.com.ai/enabled" = "true"
-                        }
-                        tolerations = [
-                            {
-                                key = "kata.hops.ops.com.ai/enabled"
-                                operator = "Equal"
-                                value = "true"
-                                effect = "NoSchedule"
+                        # v0.0.2 composes the nested-virt EC2NodeClass and
+                        # NodePool. aws-eks-cluster selects subnets by ID and
+                        # does not apply the karpenter.sh/discovery tag.
+                        karpenter = {
+                            enabled = True
+                            role = _node_role
+                            clusterName = _test_name
+                            nodePoolName = _node_pool
+                            instanceFamilies = ["c8i", "m8i", "r8i", "c7i", "m7i", "r7i"]
+                            includeMetal = False
+                            capacityTypes = ["on-demand"]
+                            minCPU = 2
+                            limits = {
+                                cpu = "8"
+                                memory = "32Gi"
                             }
-                        ]
-                        # kata-stack v0.0.1 only defaults startup taints when its
-                        # own Karpenter pool is enabled. The e2e pool uses the
-                        # same taint, so kata-deploy must clear it after install.
-                        startupTaints = ["kata.hops.ops.com.ai/enabled:NoSchedule"]
-                        karpenter.enabled = False
+                            subnetSelectorTerms = [
+                                {id = _private_subnet_ids[0]}
+                                {id = _private_subnet_ids[1]}
+                            ]
+                            securityGroupSelectorTerms = [
+                                {
+                                    tags = {
+                                        "aws:eks:cluster-name" = _test_name
+                                    }
+                                }
+                            ]
+                        }
                     }
                 }
             ]
@@ -386,138 +377,7 @@ _items = [
                         by = {
                             apiVersion = "kubernetes.m.crossplane.io/v1alpha1"
                             kind = "Object"
-                            resourceRef.name = "e2e-kata-nodepool"
-                        }
-                    }
-                }
-                {
-                    apiVersion = "kubernetes.m.crossplane.io/v1alpha1"
-                    kind = "Object"
-                    metadata.name = "e2e-kata-ec2nodeclass"
-                    spec = {
-                        managementPolicies = ["*"]
-                        forProvider.manifest = {
-                            apiVersion = "karpenter.k8s.aws/v1"
-                            kind = "EC2NodeClass"
-                            metadata.name = "hops-kata-nested-virt"
-                            spec = {
-                                role = _node_role
-                                amiFamily = "AL2023"
-                                amiSelectorTerms = [
-                                    {alias = "al2023@latest"}
-                                ]
-                                subnetSelectorTerms = [
-                                    {id = _private_subnet_ids[0]}
-                                    {id = _private_subnet_ids[1]}
-                                ]
-                                securityGroupSelectorTerms = [
-                                    {
-                                        tags = {
-                                            "aws:eks:cluster-name" = _test_name
-                                        }
-                                    }
-                                ]
-                                cpuOptions.nestedVirtualization = "enabled"
-                                userData = _kata_userdata
-                            }
-                        }
-                        providerConfigRef = {
-                            name = _test_name
-                            kind = "ProviderConfig"
-                        }
-                        readiness = {
-                            policy = "DeriveFromCelQuery"
-                            celQuery = "has(object.status.conditions) && object.status.conditions.exists(c, c.type == 'Ready' && c.status == 'True')"
-                        }
-                    }
-                }
-                {
-                    apiVersion = "kubernetes.m.crossplane.io/v1alpha1"
-                    kind = "Object"
-                    metadata.name = "e2e-kata-nodepool"
-                    spec = {
-                        managementPolicies = ["*"]
-                        forProvider.manifest = {
-                            apiVersion = "karpenter.sh/v1"
-                            kind = "NodePool"
-                            metadata.name = "hops-kata"
-                            spec = {
-                                limits = {
-                                    cpu = "8"
-                                    memory = "32Gi"
-                                }
-                                template = {
-                                    metadata.labels = {
-                                        "kata.hops.ops.com.ai/enabled" = "true"
-                                        "katacontainers.io/kata-runtime" = "true"
-                                        # kata-deploy 4.5 RuntimeClasses also require this
-                                        # install marker. Karpenter will not launch a node
-                                        # unless the NodePool template already has it.
-                                        "kata-deploy.katacontainers.io/default" = "true"
-                                    }
-                                    spec = {
-                                        nodeClassRef = {
-                                            group = "karpenter.k8s.aws"
-                                            kind = "EC2NodeClass"
-                                            name = "hops-kata-nested-virt"
-                                        }
-                                        taints = [
-                                            {
-                                                key = "kata.hops.ops.com.ai/enabled"
-                                                value = "true"
-                                                effect = "NoSchedule"
-                                            }
-                                        ]
-                                        startupTaints = [
-                                            {
-                                                key = "kata.hops.ops.com.ai/enabled"
-                                                value = "true"
-                                                effect = "NoSchedule"
-                                            }
-                                        ]
-                                        requirements = [
-                                            {
-                                                key = "kubernetes.io/arch"
-                                                operator = "In"
-                                                values = ["amd64"]
-                                            }
-                                            {
-                                                key = "kubernetes.io/os"
-                                                operator = "In"
-                                                values = ["linux"]
-                                            }
-                                            {
-                                                key = "karpenter.sh/capacity-type"
-                                                operator = "In"
-                                                values = ["on-demand"]
-                                            }
-                                            {
-                                                key = "karpenter.k8s.aws/instance-family"
-                                                operator = "In"
-                                                values = ["c8i", "m8i", "r8i", "c7i", "m7i", "r7i"]
-                                            }
-                                            {
-                                                key = "karpenter.k8s.aws/instance-cpu"
-                                                operator = "Gte"
-                                                values = ["2"]
-                                            }
-                                            {
-                                                key = "karpenter.k8s.aws/instance-size"
-                                                operator = "NotIn"
-                                                values = ["metal", "metal-24xl", "metal-48xl"]
-                                            }
-                                        ]
-                                    }
-                                }
-                            }
-                        }
-                        providerConfigRef = {
-                            name = _test_name
-                            kind = "ProviderConfig"
-                        }
-                        readiness = {
-                            policy = "DeriveFromCelQuery"
-                            celQuery = "has(object.status.conditions) && object.status.conditions.exists(c, c.type == 'Ready' && c.status == 'True')"
+                            resourceRef.name = "kata-nodepool"
                         }
                     }
                 }
@@ -533,6 +393,11 @@ _items = [
                             "hops.ops.com.ai/test-run" = _now
                         }
                         sandboxRouter.enabled = False
+                        # Match KataStack v0.0.2 nested-virt nodes: amd64,
+                        # label kata.hops.ops.com.ai/enabled=true, and the
+                        # permanent taint kata.hops.ops.com.ai/enabled=true:NoSchedule.
+                        # The default image is the multi-arch python runtime,
+                        # and the default resources fit a 2 vCPU Kata node.
                         sandboxTemplate = {
                             runtimeClassName = "kata-clh"
                             nodeSelector = {
@@ -587,8 +452,18 @@ _items = [
                             rules = [
                                 {
                                     apiGroups = [""]
-                                    resources = ["pods", "pods/exec", "pods/log", "services", "nodes", "namespaces"]
+                                    resources = ["pods", "pods/exec", "pods/log", "services", "nodes", "namespaces", "events"]
                                     verbs = ["get", "list", "watch", "create"]
+                                }
+                                {
+                                    apiGroups = ["karpenter.sh"]
+                                    resources = ["nodepools", "nodeclaims"]
+                                    verbs = ["get", "list", "watch"]
+                                }
+                                {
+                                    apiGroups = ["karpenter.k8s.aws"]
+                                    resources = ["ec2nodeclasses"]
+                                    verbs = ["get", "list", "watch"]
                                 }
                                 {
                                     apiGroups = ["apps"]
@@ -690,7 +565,7 @@ _items = [
                             }
                             spec = {
                                 backoffLimit = 0
-                                activeDeadlineSeconds = 2400
+                                activeDeadlineSeconds = 3600
                                 template.spec = {
                                     restartPolicy = "Never"
                                     serviceAccountName = "e2e-sandbox-verify"
