@@ -89,8 +89,12 @@ _items = [
                     kind = "DeploymentRuntimeConfig"
                     metadata.name = "provider-helm-public-ecr"
                     spec.deploymentTemplate.spec = {
-                        selector.matchLabels."pkg.crossplane.io/provider" = "provider-helm-public-ecr"
-                        template.metadata.labels."pkg.crossplane.io/provider" = "provider-helm-public-ecr"
+                        selector.matchLabels = {
+                            "pkg.crossplane.io/provider" = "provider-helm-public-ecr"
+                        }
+                        template.metadata.labels = {
+                            "pkg.crossplane.io/provider" = "provider-helm-public-ecr"
+                        }
                         template.spec.containers = [
                         {
                             name = "package-runtime"
