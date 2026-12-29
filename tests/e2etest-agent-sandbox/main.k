@@ -62,8 +62,8 @@ _items = [
                 autoUpgrade.channel = "Rapid"
             }
             defaultConditions = ["Ready"]
-            timeoutSeconds = 6300
-            cleanupTimeoutSeconds = 3600
+            timeoutSeconds = 4800
+            cleanupTimeoutSeconds = 1200
             skipDelete = False
 
             initResources = [

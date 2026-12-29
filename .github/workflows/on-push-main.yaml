@@ -44,7 +44,7 @@ jobs:
       aws-use-oidc: true
       aws-account-id: "034489662075"
       aws-region: us-east-2
-      aws-role-duration-seconds: 14400
+      aws-role-duration-seconds: 7200
       write-env-files: true
       env-vars: |
         {
@@ -63,9 +63,9 @@ jobs:
           "katastacks.hops.ops.com.ai",
           "eksclusters.aws.hops.ops.com.ai"
         ]
-      timeout-minutes: 120
-      cleanup-timeout-minutes: 60
-      delete-extra-resources-timeout-minutes: 60
+      timeout-minutes: 80
+      cleanup-timeout-minutes: 20
+      delete-extra-resources-timeout-minutes: 15
 
   leftover-cleanup:
     name: leftover-cleanup
@@ -73,6 +73,7 @@ jobs:
       - e2e
     if: always()
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     permissions:
       id-token: write
       contents: read
@@ -86,12 +87,10 @@ jobs:
       - name: Delete leftover e2e-asb clusters and nodes
         run: |
           set -eu
-          clusters=$(aws eks list-clusters --query 'clusters' --output text)
-          for cluster in $clusters; do
-            case "$cluster" in
-              e2e-asb-*) ;;
-              *) continue ;;
-            esac
+          leftover_clusters() {
+            aws eks list-clusters --query 'clusters' --output text | tr '\t' '\n' | awk '/^e2e-asb-/'
+          }
+          for cluster in $(leftover_clusters); do
             echo "Cleaning leftover cluster $cluster"
             instance_ids=$(aws ec2 describe-instances \
               --filters "Name=tag:kubernetes.io/cluster/${cluster},Values=owned" \
@@ -108,8 +107,20 @@ jobs:
               fi
             done
             aws eks wait fargate-profile-deleted --cluster-name "$cluster" --fargate-profile-name a-bootstrap 2>/dev/null || true
-            aws eks delete-cluster --name "$cluster" || true
+            status=$(aws eks describe-cluster --name "$cluster" --query 'cluster.status' --output text 2>/dev/null || echo GONE)
+            if [ "$status" != "DELETING" ] && [ "$status" != "GONE" ]; then
+              aws eks delete-cluster --name "$cluster"
+            fi
+            aws eks wait cluster-deleted --name "$cluster"
+            echo "Cluster $cluster is gone"
           done
+          remaining=$(leftover_clusters)
+          if [ -n "$remaining" ]; then
+            echo "e2e-asb clusters still present:"
+            echo "$remaining"
+            exit 1
+          fi
+          echo "No e2e-asb clusters remain"
 
   version-and-tag:
     name: Version and Tag
