@@ -62,8 +62,9 @@ _items = [
                 autoUpgrade.channel = "Rapid"
             }
             defaultConditions = ["Ready"]
-            timeoutSeconds = 4800
-            cleanupTimeoutSeconds = 1200
+            timeoutSeconds = 4200
+            cleanupTimeoutSeconds = 2100
+            setupTimeoutSeconds = 900
             skipDelete = False
 
             initResources = [
@@ -238,6 +239,37 @@ _items = [
                     }
                 }
                 {
+                    apiVersion = "hops.ops.com.ai/v1alpha1"
+                    kind = "KataStack"
+                    metadata = {
+                        name = "kata"
+                        namespace = _namespace
+                    }
+                    spec = {
+                        clusterName = _test_name
+                        labels = {
+                            "hops.ops.com.ai/e2etest" = "true"
+                            "hops.ops.com.ai/test-run" = _now
+                        }
+                        deploymentMode = "daemonset"
+                        nodeSelector = {
+                            "kata.hops.ops.com.ai/enabled" = "true"
+                        }
+                        tolerations = [
+                            {
+                                key = "kata.hops.ops.com.ai/enabled"
+                                operator = "Equal"
+                                value = "true"
+                                effect = "NoSchedule"
+                            }
+                        ]
+                        karpenter.enabled = False
+                    }
+                }
+            ]
+
+            manifests = [
+                {
                     apiVersion = "kubernetes.m.crossplane.io/v1alpha1"
                     kind = "Object"
                     metadata.name = "e2e-kata-ec2nodeclass"
@@ -349,37 +381,6 @@ _items = [
                         }
                     }
                 }
-                {
-                    apiVersion = "hops.ops.com.ai/v1alpha1"
-                    kind = "KataStack"
-                    metadata = {
-                        name = "kata"
-                        namespace = _namespace
-                    }
-                    spec = {
-                        clusterName = _test_name
-                        labels = {
-                            "hops.ops.com.ai/e2etest" = "true"
-                            "hops.ops.com.ai/test-run" = _now
-                        }
-                        deploymentMode = "daemonset"
-                        nodeSelector = {
-                            "kata.hops.ops.com.ai/enabled" = "true"
-                        }
-                        tolerations = [
-                            {
-                                key = "kata.hops.ops.com.ai/enabled"
-                                operator = "Equal"
-                                value = "true"
-                                effect = "NoSchedule"
-                            }
-                        ]
-                        karpenter.enabled = False
-                    }
-                }
-            ]
-
-            manifests = [
                 stacksv1alpha1.AgentSandboxStack {
                     metadata = {
                         name = _test_name

@@ -63,9 +63,9 @@ jobs:
           "katastacks.hops.ops.com.ai",
           "eksclusters.aws.hops.ops.com.ai"
         ]
-      timeout-minutes: 80
-      cleanup-timeout-minutes: 20
-      delete-extra-resources-timeout-minutes: 15
+      timeout-minutes: 70
+      cleanup-timeout-minutes: 35
+      delete-extra-resources-timeout-minutes: 12
 
   leftover-cleanup:
     name: leftover-cleanup
