@@ -14,10 +14,11 @@ spec:
     image: registry.k8s.io/agent-sandbox/python-runtime-sandbox:v1.0.15
     automountServiceAccountToken: false
     nodeSelector:
-      katacontainers.io/kata-runtime: "true"
+      kata.hops.ops.com.ai/enabled: "true"
     tolerations:
-    - key: katacontainers.io/kata-runtime
-      operator: Exists
+    - key: kata.hops.ops.com.ai/enabled
+      operator: Equal
+      value: "true"
       effect: NoSchedule
     resources:
       requests:

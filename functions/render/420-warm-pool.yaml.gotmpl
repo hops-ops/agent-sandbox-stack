@@ -31,4 +31,7 @@ spec:
   providerConfigRef:
     name: {{ $state.kubernetesProviderConfigRef.name | quote }}
     kind: {{ $state.kubernetesProviderConfigRef.kind }}
+  readiness:
+    policy: DeriveFromCelQuery
+    celQuery: has(object.status.readyReplicas) && object.status.readyReplicas >= object.spec.replicas
 {{- end }}

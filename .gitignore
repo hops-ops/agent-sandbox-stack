@@ -11,4 +11,5 @@ _output/
 # E2E test credentials (never commit secrets)
 **/aws-creds
 tests/**/secrets/
+tests/**/env/
 apis/**/configuration.yaml

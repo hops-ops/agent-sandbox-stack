@@ -123,6 +123,10 @@ _items = [
                             sandboxTemplateRef.name = "default"
                         }
                     }
+                    spec.readiness = {
+                        policy = "DeriveFromCelQuery"
+                        celQuery = "has(object.status.readyReplicas) && object.status.readyReplicas >= object.spec.replicas"
+                    }
                 }
                 {
                     apiVersion = "kubernetes.m.crossplane.io/v1alpha1"

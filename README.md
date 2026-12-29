@@ -15,7 +15,7 @@ AgentSandboxStack installs the upstream controller and CRDs, then applies hops-o
 - Opt-in sandbox namespace NetworkPolicy that denies RFC1918 and IMDS egress
 - `automountServiceAccountToken: false` on the default template
 
-Kata runtime classes and nested-virtualization nodes come from `hops-ops/kata-stack`. Override `spec.sandboxTemplate.nodeSelector` and `tolerations` to match that stack.
+Kata runtime classes and nested-virtualization nodes come from `hops-ops/kata-stack`. Set `spec.sandboxTemplate.nodeSelector` and `tolerations` to the KataStack node label and taint (`kata.hops.ops.com.ai/enabled`).
 
 ## What Gets Deployed
 
@@ -79,10 +79,11 @@ spec:
   sandboxTemplate:
     runtimeClassName: kata-clh
     nodeSelector:
-      katacontainers.io/kata-runtime: "true"
+      kata.hops.ops.com.ai/enabled: "true"
     tolerations:
-    - key: katacontainers.io/kata-runtime
-      operator: Exists
+    - key: kata.hops.ops.com.ai/enabled
+      operator: Equal
+      value: "true"
       effect: NoSchedule
   warmPool:
     enabled: true
@@ -110,3 +111,15 @@ make validate
 make test
 make e2e
 ```
+
+## End-to-end test
+
+`tests/e2etest-agent-sandbox` creates a real EKS cluster in the hops-test account with `ghcr.io/hops-ops/aws-eks-cluster:v0.10.1` (self-managed OSS Karpenter, not Auto Mode). It then installs Kata from the released package `ghcr.io/hops-ops/kata-stack:v0.0.1` with Karpenter nested-virtualization nodes, applies AgentSandboxStack with a Kata-backed warm pool and NetworkPolicy isolation, claims a sandbox from that pool, and runs a deterministic Python workload in the claimed sandbox.
+
+The live test proves:
+
+- The claimed sandbox was adopted from the warm pool (`agents.x-k8s.io/launch-type=warm` and the sandbox name was in the pool before the claim).
+- The workload ran inside a Kata microVM: the pod `runtimeClassName` is `kata-clh`, and the guest kernel release differs from the host node kernel. A runc fallback fails the test.
+- NetworkPolicy isolation is applied. The test enables VPC CNI network policy enforcement and checks that the sandbox cannot reach `169.254.169.254`. If the CNI is not enforcing policy, the test records that plainly.
+
+CI uses GitHub OIDC against account `034489662075` in `us-east-2`. Cluster size and warm-pool replicas stay small. Cleanup deletes AgentSandboxStack, then KataStack, then the EKS cluster so nodes and the control plane are removed even after a failed run.
