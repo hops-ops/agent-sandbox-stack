@@ -450,6 +450,10 @@ _items = [
                                     metadata.labels = {
                                         "kata.hops.ops.com.ai/enabled" = "true"
                                         "katacontainers.io/kata-runtime" = "true"
+                                        # kata-deploy 4.5 RuntimeClasses also require this
+                                        # install marker. Karpenter will not launch a node
+                                        # unless the NodePool template already has it.
+                                        "kata-deploy.katacontainers.io/default" = "true"
                                     }
                                     spec = {
                                         nodeClassRef = {
