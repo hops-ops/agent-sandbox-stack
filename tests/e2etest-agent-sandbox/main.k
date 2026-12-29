@@ -32,6 +32,28 @@ _test_name = "e2e-asb-" + _now
 _namespace = "default"
 _node_role = _test_name + "-node"
 
+# kata-stack v0.0.1 NodePool sets restricted label karpenter.sh/nodepool and
+# omits AL2023 kvm userData. Until that repo's PR package is published, the
+# e2e installs kata-deploy through KataStack and provisions nested-virt nodes
+# with the node setup from hops-ops/kata-stack#3.
+_kata_userdata = """MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="HOPSKATA"
+
+--HOPSKATA
+Content-Type: text/x-shellscript; charset="us-ascii"
+
+#!/bin/bash
+set -euxo pipefail
+modprobe kvm || true
+modprobe kvm_intel || true
+cat >/etc/modules-load.d/kata-kvm.conf <<'EOF'
+kvm
+kvm_intel
+EOF
+
+--HOPSKATA--
+"""
+
 _items = [
     metav1alpha1.E2ETest {
         metadata.name = "agent-sandbox-e2e"
@@ -40,8 +62,8 @@ _items = [
                 autoUpgrade.channel = "Rapid"
             }
             defaultConditions = ["Ready"]
-            timeoutSeconds = 5400
-            cleanupTimeoutSeconds = 2700
+            timeoutSeconds = 6300
+            cleanupTimeoutSeconds = 3600
             skipDelete = False
 
             initResources = [
@@ -216,6 +238,118 @@ _items = [
                     }
                 }
                 {
+                    apiVersion = "kubernetes.m.crossplane.io/v1alpha1"
+                    kind = "Object"
+                    metadata.name = "e2e-kata-ec2nodeclass"
+                    spec = {
+                        managementPolicies = ["*"]
+                        forProvider.manifest = {
+                            apiVersion = "karpenter.k8s.aws/v1"
+                            kind = "EC2NodeClass"
+                            metadata.name = "hops-kata-nested-virt"
+                            spec = {
+                                role = _node_role
+                                amiFamily = "AL2023"
+                                amiSelectorTerms = [
+                                    {alias = "al2023@latest"}
+                                ]
+                                subnetSelectorTerms = [
+                                    {id = _private_subnet_ids[0]}
+                                    {id = _private_subnet_ids[1]}
+                                ]
+                                securityGroupSelectorTerms = [
+                                    {
+                                        tags = {
+                                            "aws:eks:cluster-name" = _test_name
+                                        }
+                                    }
+                                ]
+                                cpuOptions.nestedVirtualization = "enabled"
+                                userData = _kata_userdata
+                            }
+                        }
+                        providerConfigRef = {
+                            name = _test_name
+                            kind = "ProviderConfig"
+                        }
+                    }
+                }
+                {
+                    apiVersion = "kubernetes.m.crossplane.io/v1alpha1"
+                    kind = "Object"
+                    metadata.name = "e2e-kata-nodepool"
+                    spec = {
+                        managementPolicies = ["*"]
+                        forProvider.manifest = {
+                            apiVersion = "karpenter.sh/v1"
+                            kind = "NodePool"
+                            metadata.name = "hops-kata"
+                            spec = {
+                                limits = {
+                                    cpu = "8"
+                                    memory = "32Gi"
+                                }
+                                template = {
+                                    metadata.labels = {
+                                        "kata.hops.ops.com.ai/enabled" = "true"
+                                        "katacontainers.io/kata-runtime" = "true"
+                                    }
+                                    spec = {
+                                        nodeClassRef = {
+                                            group = "karpenter.k8s.aws"
+                                            kind = "EC2NodeClass"
+                                            name = "hops-kata-nested-virt"
+                                        }
+                                        taints = [
+                                            {
+                                                key = "kata.hops.ops.com.ai/enabled"
+                                                value = "true"
+                                                effect = "NoSchedule"
+                                            }
+                                        ]
+                                        requirements = [
+                                            {
+                                                key = "kubernetes.io/arch"
+                                                operator = "In"
+                                                values = ["amd64"]
+                                            }
+                                            {
+                                                key = "kubernetes.io/os"
+                                                operator = "In"
+                                                values = ["linux"]
+                                            }
+                                            {
+                                                key = "karpenter.sh/capacity-type"
+                                                operator = "In"
+                                                values = ["on-demand"]
+                                            }
+                                            {
+                                                key = "karpenter.k8s.aws/instance-family"
+                                                operator = "In"
+                                                values = ["c8i", "m8i", "r8i", "c7i", "m7i", "r7i"]
+                                            }
+                                            {
+                                                key = "karpenter.k8s.aws/instance-cpu"
+                                                operator = "Gte"
+                                                values = ["2"]
+                                            }
+                                            {
+                                                key = "karpenter.k8s.aws/instance-size"
+                                                operator = "NotIn"
+                                                values = ["metal", "metal-24xl", "metal-48xl"]
+                                            }
+                                        ]
+                                    }
+                                }
+                            }
+                        }
+                        providerConfigRef = {
+                            name = _test_name
+                            kind = "ProviderConfig"
+                        }
+                    }
+                }
+                {
                     apiVersion = "hops.ops.com.ai/v1alpha1"
                     kind = "KataStack"
                     metadata = {
@@ -228,31 +362,19 @@ _items = [
                             "hops.ops.com.ai/e2etest" = "true"
                             "hops.ops.com.ai/test-run" = _now
                         }
-                        karpenter = {
-                            enabled = True
-                            role = _node_role
-                            clusterName = _test_name
-                            capacityTypes = ["on-demand"]
-                            limits = {
-                                cpu = "8"
-                                memory = "32Gi"
-                            }
-                            labels = {
-                                "kata.hops.ops.com.ai/enabled" = "true"
-                                "katacontainers.io/kata-runtime" = "true"
-                            }
-                            subnetSelectorTerms = [
-                                {id = _private_subnet_ids[0]}
-                                {id = _private_subnet_ids[1]}
-                            ]
-                            securityGroupSelectorTerms = [
-                                {
-                                    tags = {
-                                        "aws:eks:cluster-name" = _test_name
-                                    }
-                                }
-                            ]
+                        deploymentMode = "daemonset"
+                        nodeSelector = {
+                            "kata.hops.ops.com.ai/enabled" = "true"
                         }
+                        tolerations = [
+                            {
+                                key = "kata.hops.ops.com.ai/enabled"
+                                operator = "Equal"
+                                value = "true"
+                                effect = "NoSchedule"
+                            }
+                        ]
+                        karpenter.enabled = False
                     }
                 }
             ]

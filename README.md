@@ -114,7 +114,7 @@ make e2e
 
 ## End-to-end test
 
-`tests/e2etest-agent-sandbox` creates a real EKS cluster in the hops-test account with `ghcr.io/hops-ops/aws-eks-cluster:v0.10.1` (self-managed OSS Karpenter, not Auto Mode). It then installs Kata from the released package `ghcr.io/hops-ops/kata-stack:v0.0.1` with Karpenter nested-virtualization nodes, applies AgentSandboxStack with a Kata-backed warm pool and NetworkPolicy isolation, claims a sandbox from that pool, and runs a deterministic Python workload in the claimed sandbox.
+`tests/e2etest-agent-sandbox` creates a real EKS cluster in the hops-test account with `ghcr.io/hops-ops/aws-eks-cluster:v0.10.1` (self-managed OSS Karpenter, not Auto Mode). It then installs Kata from the released package `ghcr.io/hops-ops/kata-stack:v0.0.1`. That release cannot create nested-virt Karpenter nodes: its NodePool sets the restricted label `karpenter.sh/nodepool`, and it does not load `kvm` on AL2023. Until the kata-stack PR package that fixes those bugs is published, the e2e provisions nested-virt nodes with the node setup from hops-ops/kata-stack#3 and still installs kata-deploy through KataStack. AgentSandboxStack is then applied with a Kata-backed warm pool and NetworkPolicy isolation, a sandbox is claimed from that pool, and a deterministic Python workload runs in the claimed sandbox.
 
 The live test proves:
 
@@ -122,4 +122,4 @@ The live test proves:
 - The workload ran inside a Kata microVM: the pod `runtimeClassName` is `kata-clh`, and the guest kernel release differs from the host node kernel. A runc fallback fails the test.
 - NetworkPolicy isolation is applied. The test enables VPC CNI network policy enforcement and checks that the sandbox cannot reach `169.254.169.254`. If the CNI is not enforcing policy, the test records that plainly.
 
-CI uses GitHub OIDC against account `034489662075` in `us-east-2`. Cluster size and warm-pool replicas stay small. Cleanup deletes AgentSandboxStack, then KataStack, then the EKS cluster so nodes and the control plane are removed even after a failed run.
+CI uses GitHub OIDC against account `034489662075` in `us-east-2`. Cluster size and warm-pool replicas stay small. Cleanup deletes AgentSandboxStack, then KataStack, then the EKS cluster. A leftover-cleanup job also deletes any remaining `e2e-asb-*` clusters and nodes if ordered cleanup stalls.
