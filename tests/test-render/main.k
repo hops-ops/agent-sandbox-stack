@@ -125,7 +125,7 @@ _items = [
                     }
                     spec.readiness = {
                         policy = "DeriveFromCelQuery"
-                        celQuery = "has(object.status.readyReplicas) && object.status.readyReplicas >= object.spec.replicas"
+                        celQuery = "has(object.status) && has(object.status.readyReplicas) && object.status.readyReplicas >= object.spec.replicas"
                     }
                 }
                 {

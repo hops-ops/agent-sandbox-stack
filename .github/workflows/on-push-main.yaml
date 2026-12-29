@@ -63,8 +63,8 @@ jobs:
           "katastacks.hops.ops.com.ai",
           "eksclusters.aws.hops.ops.com.ai"
         ]
-      timeout-minutes: 70
-      cleanup-timeout-minutes: 35
+      timeout-minutes: 80
+      cleanup-timeout-minutes: 25
       delete-extra-resources-timeout-minutes: 12
 
   leftover-cleanup:
@@ -114,7 +114,18 @@ jobs:
             aws eks wait cluster-deleted --name "$cluster"
             echo "Cluster $cluster is gone"
           done
-          remaining=$(leftover_clusters)
+          remaining=""
+          i=0
+          while [ "$i" -lt 12 ]; do
+            remaining=$(leftover_clusters)
+            if [ -z "$remaining" ]; then
+              break
+            fi
+            echo "Waiting for e2e-asb cluster list to clear:"
+            echo "$remaining"
+            i=$((i + 1))
+            sleep 10
+          done
           if [ -n "$remaining" ]; then
             echo "e2e-asb clusters still present:"
             echo "$remaining"
