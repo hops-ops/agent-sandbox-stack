@@ -52,11 +52,12 @@ jobs:
           "PRIVATE_SUBNET_ID_A": "${{ vars.PRIVATE_SUBNET_ID_A || 'subnet-0ba2f584c25e9435d' }}",
           "PRIVATE_SUBNET_ID_B": "${{ vars.PRIVATE_SUBNET_ID_B || 'subnet-02e4d512f8859e684' }}"
         }
+      # Failure debug deletes every listed type. Keep KataStack and the cluster
+      # out of this list so they are removed later by delete-extra-resources,
+      # after AgentSandboxStack children are gone.
       debug-resource-types: |
         [
-          "agentsandboxstacks.hops.ops.com.ai",
-          "katastacks.hops.ops.com.ai",
-          "eksclusters.aws.hops.ops.com.ai"
+          "agentsandboxstacks.hops.ops.com.ai"
         ]
       delete-extra-resources: |
         [
@@ -64,8 +65,8 @@ jobs:
           "eksclusters.aws.hops.ops.com.ai"
         ]
       timeout-minutes: 80
-      cleanup-timeout-minutes: 25
-      delete-extra-resources-timeout-minutes: 12
+      cleanup-timeout-minutes: 20
+      delete-extra-resources-timeout-minutes: 15
 
   leftover-cleanup:
     name: leftover-cleanup
@@ -84,6 +85,40 @@ jobs:
           role-to-assume: arn:aws:iam::034489662075:role/hops-github-actions
           aws-region: us-east-2
           role-duration-seconds: 3600
+      - name: Dump leftover e2e-asb cluster state
+        run: |
+          set -eu
+          if ! command -v kubectl >/dev/null 2>&1; then
+            mkdir -p "$HOME/bin"
+            curl -fsSL -o "$HOME/bin/kubectl" "https://dl.k8s.io/release/$(curl -fsSL https://dl.k8s.io/release/stable.txt)/bin/linux/amd64/kubectl"
+            chmod +x "$HOME/bin/kubectl"
+            export PATH="$HOME/bin:$PATH"
+          fi
+          leftover_clusters() {
+            aws eks list-clusters --query 'clusters' --output text | tr '\t' '\n' | awk '/^e2e-asb-/'
+          }
+          for cluster in $(leftover_clusters); do
+            echo "=== diagnostics for $cluster ==="
+            aws ec2 describe-instances \
+              --filters "Name=tag:kubernetes.io/cluster/${cluster},Values=owned" \
+              --query 'Reservations[].Instances[].{Id:InstanceId,Type:InstanceType,State:State.Name,Nested:CpuOptions.NestedVirtualization}' \
+              --output table || true
+            if aws eks update-kubeconfig --name "$cluster" --region "$AWS_REGION" >/dev/null 2>&1; then
+              kubectl get nodes -o wide || true
+              kubectl get nodepool,ec2nodeclass,nodeclaim -o wide || true
+              kubectl describe nodepool hops-kata || true
+              kubectl describe ec2nodeclass hops-kata-nested-virt || true
+              kubectl get runtimeclass || true
+              kubectl get pods -A -o wide || true
+              kubectl -n agent-sandboxes get sandboxwarmpool,sandbox,pod -o wide || true
+              kubectl -n agent-sandboxes describe sandboxwarmpool default || true
+              kubectl -n agent-sandboxes get events --sort-by=.lastTimestamp || true
+              kubectl -n kata-system get pods -o wide || true
+              kubectl -n default logs job/e2e-sandbox-verify --tail=200 || true
+            else
+              echo "Could not build kubeconfig for $cluster"
+            fi
+          done
       - name: Delete leftover e2e-asb clusters and nodes
         run: |
           set -eu

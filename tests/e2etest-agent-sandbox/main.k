@@ -65,8 +65,8 @@ _items = [
                 autoUpgrade.channel = "Rapid"
             }
             defaultConditions = ["Ready"]
-            timeoutSeconds = 4800
-            cleanupTimeoutSeconds = 1800
+            timeoutSeconds = 4200
+            cleanupTimeoutSeconds = 1500
             setupTimeoutSeconds = 900
             skipDelete = False
 
@@ -323,12 +323,73 @@ _items = [
                                 effect = "NoSchedule"
                             }
                         ]
+                        # kata-stack v0.0.1 only defaults startup taints when its
+                        # own Karpenter pool is enabled. The e2e pool uses the
+                        # same taint, so kata-deploy must clear it after install.
+                        startupTaints = ["kata.hops.ops.com.ai/enabled:NoSchedule"]
                         karpenter.enabled = False
                     }
                 }
             ]
 
             manifests = [
+                # Applied first so reverse-order cleanup deletes these usages last.
+                # They keep the cluster ProviderConfigs until Kata and sandbox
+                # objects are gone, even if the cluster XR deletion starts early.
+                {
+                    apiVersion = "protection.crossplane.io/v1beta1"
+                    kind = "Usage"
+                    metadata.name = "e2e-katadeploy-uses-helm-pc"
+                    spec = {
+                        replayDeletion = True
+                        of = {
+                            apiVersion = "helm.m.crossplane.io/v1beta1"
+                            kind = "ProviderConfig"
+                            resourceRef.name = _test_name
+                        }
+                        by = {
+                            apiVersion = "helm.m.crossplane.io/v1beta1"
+                            kind = "Release"
+                            resourceRef.name = "kata-deploy"
+                        }
+                    }
+                }
+                {
+                    apiVersion = "protection.crossplane.io/v1beta1"
+                    kind = "Usage"
+                    metadata.name = "e2e-warmpool-uses-k8s-pc"
+                    spec = {
+                        replayDeletion = True
+                        of = {
+                            apiVersion = "kubernetes.m.crossplane.io/v1alpha1"
+                            kind = "ProviderConfig"
+                            resourceRef.name = _test_name
+                        }
+                        by = {
+                            apiVersion = "kubernetes.m.crossplane.io/v1alpha1"
+                            kind = "Object"
+                            resourceRef.name = _test_name + "-sandbox-warm-pool"
+                        }
+                    }
+                }
+                {
+                    apiVersion = "protection.crossplane.io/v1beta1"
+                    kind = "Usage"
+                    metadata.name = "e2e-katanodepool-uses-k8s-pc"
+                    spec = {
+                        replayDeletion = True
+                        of = {
+                            apiVersion = "kubernetes.m.crossplane.io/v1alpha1"
+                            kind = "ProviderConfig"
+                            resourceRef.name = _test_name
+                        }
+                        by = {
+                            apiVersion = "kubernetes.m.crossplane.io/v1alpha1"
+                            kind = "Object"
+                            resourceRef.name = "e2e-kata-nodepool"
+                        }
+                    }
+                }
                 {
                     apiVersion = "kubernetes.m.crossplane.io/v1alpha1"
                     kind = "Object"
@@ -364,6 +425,10 @@ _items = [
                             name = _test_name
                             kind = "ProviderConfig"
                         }
+                        readiness = {
+                            policy = "DeriveFromCelQuery"
+                            celQuery = "has(object.status.conditions) && object.status.conditions.exists(c, c.type == 'Ready' && c.status == 'True')"
+                        }
                     }
                 }
                 {
@@ -393,6 +458,13 @@ _items = [
                                             name = "hops-kata-nested-virt"
                                         }
                                         taints = [
+                                            {
+                                                key = "kata.hops.ops.com.ai/enabled"
+                                                value = "true"
+                                                effect = "NoSchedule"
+                                            }
+                                        ]
+                                        startupTaints = [
                                             {
                                                 key = "kata.hops.ops.com.ai/enabled"
                                                 value = "true"
@@ -438,6 +510,10 @@ _items = [
                         providerConfigRef = {
                             name = _test_name
                             kind = "ProviderConfig"
+                        }
+                        readiness = {
+                            policy = "DeriveFromCelQuery"
+                            celQuery = "has(object.status.conditions) && object.status.conditions.exists(c, c.type == 'Ready' && c.status == 'True')"
                         }
                     }
                 }

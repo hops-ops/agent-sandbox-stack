@@ -18,8 +18,14 @@ log() {
 fail() {
   printf 'FAIL: %s\n' "$*" >&2
   kubectl -n "$NS" get sandboxwarmpool,sandboxclaim,sandbox,pod,networkpolicy -o wide || true
+  kubectl -n "$NS" describe sandboxwarmpool "$POOL" || true
+  kubectl -n "$NS" get events --sort-by=.lastTimestamp || true
   kubectl get nodes -o wide || true
+  kubectl get nodepool,ec2nodeclass,nodeclaim -o wide || true
+  kubectl describe nodepool hops-kata || true
+  kubectl describe ec2nodeclass hops-kata-nested-virt || true
   kubectl get runtimeclass || true
+  kubectl -n kata-system get pods -o wide || true
   exit 1
 }
 
