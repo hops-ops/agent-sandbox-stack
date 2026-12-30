@@ -41,7 +41,7 @@ spec:
       kind: Namespace
       metadata:
         name: {{ $state.sandboxNamespace | quote }}
-        labels: {{ $state.labels | toJson }}
+        labels: {{ $state.sandboxNamespaceLabels | toJson }}
   providerConfigRef:
     name: {{ $state.kubernetesProviderConfigRef.name | quote }}
     kind: {{ $state.kubernetesProviderConfigRef.kind }}

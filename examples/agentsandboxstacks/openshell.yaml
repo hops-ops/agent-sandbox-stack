@@ -1,0 +1,14 @@
+apiVersion: hops.ops.com.ai/v1alpha1
+kind: AgentSandboxStack
+metadata:
+  name: agent-sandbox
+  namespace: default
+spec:
+  clusterName: my-cluster
+  openshell:
+    enabled: true
+    sandboxNamespace: openshell
+    runtimeClassName: kata-clh
+  sandboxTemplate:
+    enabled: true
+    runtimeClassName: kata-clh

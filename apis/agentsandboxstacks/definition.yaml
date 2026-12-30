@@ -160,6 +160,19 @@ spec:
                     enum:
                     - Recreate
                     - OnReplenish
+              openshell:
+                description: Opt-in placement for OpenShell. Defaults to disabled. When enabled, templates and claims use the OpenShell sandbox namespace and runtime class. OpenShellStack still owns the gateway. This stack does not install OpenShell.
+                type: object
+                properties:
+                  enabled:
+                    description: Place sandbox templates and claims in the OpenShell sandbox namespace. Defaults to false.
+                    type: boolean
+                  sandboxNamespace:
+                    description: OpenShell sandbox namespace. Defaults to openshell.
+                    type: string
+                  runtimeClassName:
+                    description: RuntimeClass applied to the default SandboxTemplate when OpenShell is enabled. Empty keeps sandboxTemplate.runtimeClassName.
+                    type: string
               networkPolicy:
                 description: Opt-in isolation for the sandbox namespace.
                 type: object
@@ -216,6 +229,9 @@ spec:
               runtimeClassName:
                 description: RuntimeClass applied to the default SandboxTemplate when enabled.
                 type: string
+              openshellEnabled:
+                description: Whether templates and claims are placed for OpenShell.
+                type: boolean
               manifestURL:
                 description: Upstream release manifest used for the controller install.
                 type: string
