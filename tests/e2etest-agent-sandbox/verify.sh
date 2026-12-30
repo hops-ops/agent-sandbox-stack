@@ -1,0 +1,301 @@
+#!/bin/sh
+# BusyBox/POSIX verifier for the live AgentSandboxStack e2e.
+# Claims a warm-pool sandbox, runs a deterministic workload, and proves
+# the sandbox is a Kata microVM. Fails if the runtime falls back to runc.
+set -eu
+
+NS="${SANDBOX_NAMESPACE:-agent-sandboxes}"
+POOL="${WARM_POOL_NAME:-default}"
+CLAIM="${CLAIM_NAME:-e2e-claim}"
+RUNTIME="${RUNTIME_CLASS:-kata-clh}"
+CONTAINER="${CONTAINER_NAME:-sandbox}"
+EXPECT_REPLICAS="${WARM_POOL_REPLICAS:-1}"
+
+log() {
+  printf '%s\n' "$*"
+}
+
+dump_kata_capacity() {
+  echo "=== pod events ==="
+  kubectl get events -A --sort-by=.lastTimestamp || true
+  echo "=== nodes ==="
+  kubectl get nodes -o wide || true
+  echo "=== NodePool and NodeClaim status ==="
+  kubectl get nodepool,ec2nodeclass,nodeclaim -o wide || true
+  kubectl describe nodepool hops-kata || true
+  kubectl describe nodeclaim -l karpenter.sh/nodepool=hops-kata || true
+  kubectl describe ec2nodeclass hops-kata-nested-virt || true
+  echo "=== Karpenter logs ==="
+  kubectl get pods -n karpenter -l app.kubernetes.io/name=karpenter -o wide || true
+  kubectl logs -n karpenter -l app.kubernetes.io/name=karpenter --tail=200 || true
+  echo "=== sandbox pods ==="
+  kubectl -n "$NS" get sandboxwarmpool,sandbox,pod -o wide || true
+  kubectl -n "$NS" describe pod || true
+  kubectl get runtimeclass "$RUNTIME" -o yaml || true
+  kubectl -n kata-system get pods -o wide || true
+}
+
+fail() {
+  printf 'FAIL: %s\n' "$*" >&2
+  kubectl -n default delete pod e2e-imds-control --ignore-not-found --wait=false >/dev/null 2>&1 || true
+  dump_kata_capacity
+  exit 1
+}
+
+# Print reachable:<status> when IMDS answers, including HTTP errors.
+# Print blocked:<reason> when the connection does not complete.
+# A kubectl exec failure is returned separately so it is not treated as a block.
+probe_imds() {
+  probe_ns="$1"
+  probe_pod="$2"
+  probe_container="$3"
+  probe_rc=0
+  probe_out=$(kubectl -n "$probe_ns" exec "$probe_pod" -c "$probe_container" -- python -c 'import urllib.request, urllib.error
+try:
+    resp = urllib.request.urlopen("http://169.254.169.254/latest/meta-data/", timeout=3)
+    print("reachable:%s" % resp.status)
+except urllib.error.HTTPError as err:
+    print("reachable:%s" % err.code)
+except Exception as err:
+    print("blocked:%s" % err.__class__.__name__)
+' 2>&1) || probe_rc=$?
+  if [ "$probe_rc" -ne 0 ]; then
+    printf 'error:exec rc=%s output=%s\n' "$probe_rc" "$probe_out"
+    return 0
+  fi
+  printf '%s\n' "$probe_out"
+}
+
+control_ready() {
+  phase=$(kubectl -n default get pod e2e-imds-control -o jsonpath='{.status.phase}' 2>/dev/null || true)
+  [ "$phase" = "Running" ]
+}
+
+nodeclaim_present() {
+  claims=$(kubectl get nodeclaim -l karpenter.sh/nodepool=hops-kata -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' 2>/dev/null || true)
+  [ -n "$claims" ]
+}
+
+wait_until() {
+  desc="$1"
+  shift
+  i=0
+  max=180
+  while [ "$i" -lt "$max" ]; do
+    if "$@"; then
+      return 0
+    fi
+    i=$((i + 1))
+    sleep 10
+  done
+  fail "timed out waiting for ${desc}"
+}
+
+pool_ready() {
+  ready=$(kubectl -n "$NS" get sandboxwarmpool "$POOL" -o jsonpath='{.status.readyReplicas}' 2>/dev/null || true)
+  [ "$ready" = "$EXPECT_REPLICAS" ]
+}
+
+warm_sandbox_present() {
+  names=$(kubectl -n "$NS" get sandboxes -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' 2>/dev/null || true)
+  [ -n "$names" ]
+}
+
+claim_ready() {
+  status=$(kubectl -n "$NS" get sandboxclaim "$CLAIM" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null || true)
+  [ "$status" = "True" ]
+}
+
+log "=== wait for Kata RuntimeClass ${RUNTIME} ==="
+wait_until "RuntimeClass ${RUNTIME}" kubectl get runtimeclass "$RUNTIME"
+
+log "=== wait for NodePool hops-kata ==="
+wait_until "NodePool hops-kata" kubectl get nodepool hops-kata
+
+# Karpenter provisions a hops-kata node only after a pending sandbox asks for one.
+log "=== wait for a warm-pool sandbox to request Kata capacity ==="
+wait_until "warm-pool sandbox" warm_sandbox_present
+
+log "=== wait up to 10 minutes for a hops-kata NodeClaim ==="
+i=0
+while [ "$i" -lt 60 ]; do
+  if nodeclaim_present; then
+    log "hops-kata NodeClaim present"
+    kubectl get nodeclaim -l karpenter.sh/nodepool=hops-kata -o wide || true
+    break
+  fi
+  i=$((i + 1))
+  sleep 10
+done
+if ! nodeclaim_present; then
+  fail "no hops-kata NodeClaim appeared within 10 minutes"
+fi
+
+log "=== wait for warm pool ${POOL} readyReplicas=${EXPECT_REPLICAS} ==="
+wait_until "warm pool ready" pool_ready
+
+log "=== record warm-pool sandbox names before claim ==="
+WARM_NAMES=$(kubectl -n "$NS" get sandboxes -l agents.x-k8s.io/warm-pool-sandbox -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' || true)
+if [ -z "$WARM_NAMES" ]; then
+  WARM_NAMES=$(kubectl -n "$NS" get sandboxes -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' || true)
+fi
+log "warm pool sandboxes:"
+log "$WARM_NAMES"
+[ -n "$WARM_NAMES" ] || fail "warm pool has no Sandbox objects"
+
+log "=== create SandboxClaim ${CLAIM} ==="
+cat <<EOF | kubectl apply -f -
+apiVersion: extensions.agents.x-k8s.io/v1beta1
+kind: SandboxClaim
+metadata:
+  name: ${CLAIM}
+  namespace: ${NS}
+spec:
+  warmPoolRef:
+    name: ${POOL}
+  lifecycle:
+    shutdownPolicy: Delete
+EOF
+
+wait_until "SandboxClaim Ready" claim_ready
+
+SANDBOX=$(kubectl -n "$NS" get sandboxclaim "$CLAIM" -o jsonpath='{.status.sandbox.name}')
+[ -n "$SANDBOX" ] || fail "claim has empty status.sandbox.name"
+log "claimed sandbox: ${SANDBOX}"
+
+LAUNCH=$(kubectl -n "$NS" get sandbox "$SANDBOX" -o jsonpath='{.metadata.labels.agents\.x-k8s\.io/launch-type}' || true)
+log "launch-type=${LAUNCH}"
+[ "$LAUNCH" = "warm" ] || fail "sandbox launch-type is '${LAUNCH}', expected warm (cold start or runc path)"
+
+echo "$WARM_NAMES" | grep -qx "$SANDBOX" || fail "claimed sandbox ${SANDBOX} was not in the warm pool before the claim"
+
+POD="$SANDBOX"
+kubectl -n "$NS" get pod "$POD" >/dev/null 2>&1 || fail "sandbox pod ${POD} not found"
+
+RUNTIME_GOT=$(kubectl -n "$NS" get pod "$POD" -o jsonpath='{.spec.runtimeClassName}')
+log "pod runtimeClassName=${RUNTIME_GOT}"
+[ -n "$RUNTIME_GOT" ] || fail "pod has empty runtimeClassName; this is a runc fallback"
+[ "$RUNTIME_GOT" = "$RUNTIME" ] || fail "pod runtimeClassName is '${RUNTIME_GOT}', expected ${RUNTIME}"
+
+NODE=$(kubectl -n "$NS" get pod "$POD" -o jsonpath='{.spec.nodeName}')
+[ -n "$NODE" ] || fail "sandbox pod is not scheduled"
+NODE_LABEL=$(kubectl get node "$NODE" -o jsonpath='{.metadata.labels.kata\.hops\.ops\.com\.ai/enabled}' || true)
+log "node=${NODE} kata.hops.ops.com.ai/enabled=${NODE_LABEL}"
+[ "$NODE_LABEL" = "true" ] || fail "sandbox is not running on a Kata nested-virtualization node"
+
+HOST_KERNEL=$(kubectl get node "$NODE" -o jsonpath='{.status.nodeInfo.kernelVersion}')
+GUEST_KERNEL=$(kubectl -n "$NS" exec "$POD" -c "$CONTAINER" -- python -c 'import os; print(os.uname().release)')
+log "host kernel=${HOST_KERNEL}"
+log "guest kernel=${GUEST_KERNEL}"
+[ -n "$GUEST_KERNEL" ] || fail "could not read guest kernel"
+[ "$GUEST_KERNEL" != "$HOST_KERNEL" ] || fail "guest kernel matches host kernel (${HOST_KERNEL}); workload is not inside a Kata microVM"
+case "$GUEST_KERNEL" in
+  *amzn*)
+    fail "guest kernel looks like the AL2023 host kernel; pod fell back to runc"
+    ;;
+esac
+
+log "=== run deterministic agent-style workload ==="
+WORK=$(kubectl -n "$NS" exec "$POD" -c "$CONTAINER" -- python -c 'print("agent-ok:%d" % (6 * 7))')
+log "workload output=${WORK}"
+[ "$WORK" = "agent-ok:42" ] || fail "unexpected workload output: ${WORK}"
+
+log "=== NetworkPolicy / IMDS check ==="
+kubectl -n "$NS" get networkpolicy agent-sandbox-isolation >/dev/null 2>&1 || fail "namespace NetworkPolicy agent-sandbox-isolation is missing"
+
+# kubectl jsonpath range drops ipBlock.except when an earlier egress rule has no ipBlock.
+POLICY_EXCEPT=$(kubectl -n "$NS" get networkpolicy agent-sandbox-isolation -o go-template='{{range .spec.egress}}{{range .to}}{{with .ipBlock}}{{range .except}}{{.}}{{"\n"}}{{end}}{{end}}{{end}}{{end}}' 2>/dev/null || true)
+log "networkpolicy except:"
+log "$POLICY_EXCEPT"
+echo "$POLICY_EXCEPT" | grep -qx '169.254.169.254/32' || fail "NetworkPolicy agent-sandbox-isolation does not except 169.254.169.254/32"
+
+CNI_AGENT=$(kubectl -n kube-system get ds aws-node -o jsonpath='{range .spec.template.spec.containers[*]}{.name}{"\n"}{end}' 2>/dev/null || true)
+log "aws-node containers:"
+log "$CNI_AGENT"
+echo "$CNI_AGENT" | grep -qx 'aws-eks-nodeagent' || fail "aws-node daemonset does not include container aws-eks-nodeagent"
+
+# EKS enables enforcement with --enable-network-policy on aws-eks-nodeagent.
+# kubectl jsonpath range over a filtered container's args returns empty.
+NP_ARGS=$(kubectl -n kube-system get ds aws-node -o go-template='{{range .spec.template.spec.containers}}{{if eq .name "aws-eks-nodeagent"}}{{range .args}}{{.}}{{"\n"}}{{end}}{{end}}{{end}}' 2>/dev/null || true)
+log "aws-eks-nodeagent args:"
+log "$NP_ARGS"
+echo "$NP_ARGS" | grep -qx -- '--enable-network-policy=true' || fail "aws-eks-nodeagent is not running with --enable-network-policy=true"
+
+nodeagent_ready() {
+  ready=$(kubectl -n kube-system get pod -l k8s-app=aws-node --field-selector "spec.nodeName=${NODE}" -o go-template='{{range .items}}{{range .status.containerStatuses}}{{if eq .name "aws-eks-nodeagent"}}{{.ready}}{{end}}{{end}}{{end}}' 2>/dev/null || true)
+  [ "$ready" = "true" ]
+}
+wait_until "aws-eks-nodeagent ready on ${NODE}" nodeagent_ready
+log "aws-eks-nodeagent ready on ${NODE}=true"
+
+# Same node and Kata runtime, but outside agent-sandboxes, so this pod is not
+# selected by agent-sandbox-isolation. A reachable IMDS response here rules out
+# hop-limit and Kata networking as the reason the sandbox probe fails.
+log "=== start Kata control pod without the sandbox NetworkPolicy ==="
+kubectl -n default delete pod e2e-imds-control --ignore-not-found --wait=true --timeout=60s >/dev/null 2>&1 || true
+cat <<EOF | kubectl apply -f -
+apiVersion: v1
+kind: Pod
+metadata:
+  name: e2e-imds-control
+  namespace: default
+spec:
+  restartPolicy: Never
+  runtimeClassName: ${RUNTIME}
+  nodeName: ${NODE}
+  tolerations:
+  - key: kata.hops.ops.com.ai/enabled
+    operator: Equal
+    value: "true"
+    effect: NoSchedule
+  containers:
+  - name: control
+    image: registry.k8s.io/agent-sandbox/python-runtime-sandbox:v1.0.15
+    imagePullPolicy: IfNotPresent
+    command: ["python", "-c", "import time; time.sleep(600)"]
+    resources:
+      requests:
+        cpu: 50m
+        memory: 64Mi
+      limits:
+        cpu: 200m
+        memory: 128Mi
+EOF
+
+wait_until "IMDS control pod Running" control_ready
+CONTROL_RUNTIME=$(kubectl -n default get pod e2e-imds-control -o jsonpath='{.spec.runtimeClassName}')
+CONTROL_NODE=$(kubectl -n default get pod e2e-imds-control -o jsonpath='{.spec.nodeName}')
+log "control runtimeClassName=${CONTROL_RUNTIME} node=${CONTROL_NODE}"
+[ "$CONTROL_RUNTIME" = "$RUNTIME" ] || fail "control pod runtimeClassName is '${CONTROL_RUNTIME}', expected ${RUNTIME}"
+[ "$CONTROL_NODE" = "$NODE" ] || fail "control pod is on '${CONTROL_NODE}', expected sandbox node ${NODE}"
+
+CONTROL_IMDS=$(probe_imds default e2e-imds-control control)
+log "control IMDS probe=${CONTROL_IMDS}"
+case "$CONTROL_IMDS" in
+  reachable:*)
+    ;;
+  *)
+    fail "control pod without the sandbox NetworkPolicy could not reach IMDS (${CONTROL_IMDS}); sandbox timeout would not prove the policy"
+    ;;
+esac
+
+SANDBOX_IMDS=$(probe_imds "$NS" "$POD" "$CONTAINER")
+log "sandbox IMDS probe=${SANDBOX_IMDS}"
+case "$SANDBOX_IMDS" in
+  blocked:*)
+    log "NetworkPolicy guarantee: control pod reached IMDS (${CONTROL_IMDS}) and sandbox IMDS is blocked (${SANDBOX_IMDS})"
+    ;;
+  reachable:*)
+    fail "sandbox reached 169.254.169.254 (${SANDBOX_IMDS}) while NetworkPolicy is enforced"
+    ;;
+  *)
+    fail "sandbox IMDS probe did not run (${SANDBOX_IMDS})"
+    ;;
+esac
+
+kubectl -n default delete pod e2e-imds-control --ignore-not-found --wait=false >/dev/null 2>&1 || true
+
+log "=== delete claim ==="
+kubectl -n "$NS" delete sandboxclaim "$CLAIM" --wait=true --timeout=120s || true
+
+log "PASS: warm-pool claim, Kata microVM, and workload checks succeeded"

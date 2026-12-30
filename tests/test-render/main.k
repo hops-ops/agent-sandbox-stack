@@ -123,6 +123,10 @@ _items = [
                             sandboxTemplateRef.name = "default"
                         }
                     }
+                    spec.readiness = {
+                        policy = "DeriveFromCelQuery"
+                        celQuery = "has(object.status) && (object.spec.replicas == 0 || (has(object.status.readyReplicas) && object.status.readyReplicas >= object.spec.replicas))"
+                    }
                 }
                 {
                     apiVersion = "kubernetes.m.crossplane.io/v1alpha1"
@@ -324,6 +328,41 @@ _items = [
                             }
                         }
                     ]
+                }
+            ]
+        }
+    }
+
+    # A zero-sized warm pool is valid. Upstream omits readyReplicas when the
+    # count is zero, so readiness must not require that field in this case.
+    metav1alpha1.CompositionTest {
+        metadata.name = "zero-replica-warm-pool"
+        spec = {
+            compositionPath = "apis/agentsandboxstacks/composition.yaml"
+            xrdPath = "apis/agentsandboxstacks/definition.yaml"
+            timeoutSeconds = 60
+            validate = False
+            xr = stacksv1alpha1.AgentSandboxStack {
+                metadata.name = "agent-sandbox"
+                spec = {
+                    clusterName = "my-cluster"
+                    sandboxTemplate.enabled = True
+                    warmPool = {
+                        enabled = True
+                        replicas = 0
+                    }
+                }
+            }
+            assertResources = [
+                {
+                    apiVersion = "kubernetes.m.crossplane.io/v1alpha1"
+                    kind = "Object"
+                    metadata.name = "agent-sandbox-sandbox-warm-pool"
+                    spec.forProvider.manifest.spec.replicas = 0
+                    spec.readiness = {
+                        policy = "DeriveFromCelQuery"
+                        celQuery = "has(object.status) && (object.spec.replicas == 0 || (has(object.status.readyReplicas) && object.status.readyReplicas >= object.spec.replicas))"
+                    }
                 }
             ]
         }

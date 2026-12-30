@@ -15,7 +15,7 @@ AgentSandboxStack installs the upstream controller and CRDs, then applies hops-o
 - Opt-in sandbox namespace NetworkPolicy that denies RFC1918 and IMDS egress
 - `automountServiceAccountToken: false` on the default template
 
-Kata runtime classes and nested-virtualization nodes come from `hops-ops/kata-stack`. Override `spec.sandboxTemplate.nodeSelector` and `tolerations` to match that stack.
+Kata runtime classes and nested-virtualization nodes come from `hops-ops/kata-stack` v0.0.2. Set `spec.sandboxTemplate.nodeSelector` to `kata.hops.ops.com.ai/enabled=true` and tolerate the permanent node taint `kata.hops.ops.com.ai/enabled=true:NoSchedule`. KataStack labels those nodes for the kata-deploy 4.5 RuntimeClass selectors and uses a separate startup taint, `kata.hops.ops.com.ai/enabled-not-ready`, which kata-deploy removes after the runtime is ready.
 
 ## What Gets Deployed
 
@@ -79,10 +79,11 @@ spec:
   sandboxTemplate:
     runtimeClassName: kata-clh
     nodeSelector:
-      katacontainers.io/kata-runtime: "true"
+      kata.hops.ops.com.ai/enabled: "true"
     tolerations:
-    - key: katacontainers.io/kata-runtime
-      operator: Exists
+    - key: kata.hops.ops.com.ai/enabled
+      operator: Equal
+      value: "true"
       effect: NoSchedule
   warmPool:
     enabled: true
@@ -110,3 +111,15 @@ make validate
 make test
 make e2e
 ```
+
+## End-to-end test
+
+`tests/e2etest-agent-sandbox` creates a real EKS cluster in the hops-test account with `ghcr.io/hops-ops/aws-eks-cluster:v0.10.1` (self-managed OSS Karpenter, not Auto Mode). It then applies `ghcr.io/hops-ops/kata-stack:v0.0.2` with `karpenter.enabled`, so KataStack creates the nested-virt `EC2NodeClass` and NodePool `hops-kata`. Those nodes are amd64 Intel `*7i`/`*8i` instances with `cpuOptions.nestedVirtualization: enabled`, the labels kata-deploy 4.5 RuntimeClasses require, the permanent taint `kata.hops.ops.com.ai/enabled=true:NoSchedule`, and the startup taint `kata.hops.ops.com.ai/enabled-not-ready=true:NoSchedule`. AgentSandboxStack is then applied with a Kata-backed warm pool and NetworkPolicy isolation. The sandbox template selects `kata.hops.ops.com.ai/enabled=true`, tolerates the permanent taint, uses `runtimeClassName: kata-clh`, and runs the multi-arch `python-runtime-sandbox` image. A sandbox is claimed from that pool, and a deterministic Python workload runs in the claimed sandbox.
+
+The live test proves:
+
+- The claimed sandbox was adopted from the warm pool (`agents.x-k8s.io/launch-type=warm` and the sandbox name was in the pool before the claim).
+- The workload ran inside a Kata microVM: the pod `runtimeClassName` is `kata-clh`, and the guest kernel release differs from the host node kernel. A runc fallback fails the test.
+- NetworkPolicy isolation is enforced. The test requires the VPC CNI container `aws-eks-nodeagent` to be ready with `--enable-network-policy=true`. A Kata control pod on the same node, outside the sandbox namespace, must reach `169.254.169.254`, and the claimed sandbox must be unable to reach it. The test fails if enforcement is off, if the control pod cannot reach IMDS, or if the sandbox can.
+
+CI uses GitHub OIDC against account `034489662075` in `us-east-2`. The `hops-github-actions` role session lasts 2 hours, so the e2e test and ordered cleanup are capped to finish inside that window. The e2e gives provider-helm the same AWS credentials so the Karpenter chart pull from `public.ecr.aws` is authenticated and avoids anonymous 429 limits. Cluster size and warm-pool replicas stay small. While the cluster is still up, a diagnostics job prints pod events, NodePool and NodeClaim status, and Karpenter logs from the `karpenter` namespace. The verifier fails if no `hops-kata` NodeClaim appears within 10 minutes after a warm-pool sandbox is pending. The verify objects and cleanup usages are created in `default`, next to the cluster ProviderConfigs. Warm-pool, sandbox, claim, and template CRDs stay until those objects are deleted, so cleanup can still observe them. Cleanup deletes AgentSandboxStack, then waits for KataStack to uninstall kata-deploy while the cluster nodes are still present, then deletes the EKS cluster. A leftover-cleanup job then re-assumes the role and deletes any remaining `e2e-asb-*` clusters and nodes.

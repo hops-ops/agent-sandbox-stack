@@ -44,11 +44,214 @@ jobs:
 
   e2e:
     uses: hops-ops/workflows-crossplane/.github/workflows/e2e.yaml@v3.2.0
+    with:
+      aws: true
+      aws-use-oidc: true
+      aws-account-id: "034489662075"
+      aws-region: us-east-2
+      aws-role-duration-seconds: 7200
+      write-env-files: true
+      env-vars: |
+        {
+          "ADMIN_ROLE_ARN": "${{ vars.ADMIN_ROLE_ARN || 'arn:aws:iam::034489662075:role/aws-reserved/sso.amazonaws.com/us-east-2/AWSReservedSSO_AdminAccess_e8d960044a7864f6' }}",
+          "PRIVATE_SUBNET_ID_A": "${{ vars.PRIVATE_SUBNET_ID_A || 'subnet-0ba2f584c25e9435d' }}",
+          "PRIVATE_SUBNET_ID_B": "${{ vars.PRIVATE_SUBNET_ID_B || 'subnet-02e4d512f8859e684' }}"
+        }
+      # Failure debug deletes AgentSandboxStack, then waits for KataStack.
+      # kata-deploy's uninstall hook needs a schedulable Karpenter node, so the
+      # cluster stays up until KataStack is gone. delete-extra-resources then
+      # removes the EKS cluster.
+      debug-resource-types: |
+        [
+          "agentsandboxstacks.hops.ops.com.ai",
+          "katastacks.hops.ops.com.ai"
+        ]
+      delete-extra-resources: |
+        [
+          "eksclusters.aws.hops.ops.com.ai"
+        ]
+      timeout-minutes: 80
+      cleanup-timeout-minutes: 20
+      delete-extra-resources-timeout-minutes: 25
+
+  # Runs beside the live e2e so NodeClaim, NodePool, pod events, and Karpenter
+  # logs are printed while the cluster still exists. The e2e job tears the
+  # cluster down before leftover-cleanup can see those objects.
+  e2e-live-diagnostics:
+    name: e2e-live-diagnostics
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - name: Configure AWS Credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: arn:aws:iam::034489662075:role/hops-github-actions
+          aws-region: us-east-2
+          role-duration-seconds: 7200
+      - name: Print live Kata capacity diagnostics
+        run: |
+          set -eu
+          if ! command -v kubectl >/dev/null 2>&1; then
+            mkdir -p "$HOME/bin"
+            curl -fsSL -o "$HOME/bin/kubectl" "https://dl.k8s.io/release/$(curl -fsSL https://dl.k8s.io/release/stable.txt)/bin/linux/amd64/kubectl"
+            chmod +x "$HOME/bin/kubectl"
+            export PATH="$HOME/bin:$PATH"
+          fi
+          dump_cluster() {
+            cluster="$1"
+            echo "=== live diagnostics for $cluster $(date -u +%H:%M:%S) ==="
+            aws eks update-kubeconfig --name "$cluster" --region "$AWS_REGION" >/dev/null
+            # Print verifier output first. Cleanup deletes the Job soon after it finishes.
+            kubectl -n default logs job/e2e-sandbox-verify || true
+            echo "=== persisted verifier log ==="
+            kubectl -n default get configmap e2e-verify-result -o go-template='{{index .data "verify.log"}}{{"\n"}}' || true
+            kubectl get events -A --sort-by=.lastTimestamp || true
+            kubectl get nodes -o wide || true
+            kubectl get nodepool,ec2nodeclass,nodeclaim -o wide || true
+            kubectl describe nodepool hops-kata || true
+            kubectl get nodepool hops-kata -o yaml || true
+            kubectl describe nodeclaim -l karpenter.sh/nodepool=hops-kata || true
+            kubectl get nodeclaim -l karpenter.sh/nodepool=hops-kata -o yaml || true
+            kubectl get pods -n karpenter -l app.kubernetes.io/name=karpenter -o wide || true
+            kubectl logs -n karpenter -l app.kubernetes.io/name=karpenter --tail=200 || true
+            kubectl -n agent-sandboxes get sandboxwarmpool,sandbox,pod -o wide || true
+            kubectl -n agent-sandboxes describe pod || true
+            kubectl -n agent-sandboxes get events --sort-by=.lastTimestamp || true
+            kubectl get runtimeclass kata-clh -o yaml || true
+            kubectl -n kata-system get pods,jobs,daemonsets -o wide || true
+            kubectl -n kata-system describe job kata-deploy-rb-cleanup || true
+          }
+          seen=""
+          i=0
+          while [ "$i" -lt 90 ]; do
+            clusters=$(aws eks list-clusters --query 'clusters' --output text | tr '\t' '\n' | awk '/^e2e-asb-/' || true)
+            for cluster in $clusters; do
+              status=$(aws eks describe-cluster --name "$cluster" --query 'cluster.status' --output text 2>/dev/null || echo GONE)
+              if [ "$status" = "ACTIVE" ]; then
+                dump_cluster "$cluster" || true
+                seen="$cluster"
+              fi
+            done
+            if [ -n "$seen" ] && [ -z "$clusters" ]; then
+              break
+            fi
+            i=$((i + 1))
+            sleep 60
+          done
+          if [ -z "$seen" ]; then
+            echo "No active e2e-asb cluster appeared for live diagnostics"
+          fi
+
+  leftover-cleanup:
+    name: leftover-cleanup
+    needs:
+      - e2e
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - name: Configure AWS Credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: arn:aws:iam::034489662075:role/hops-github-actions
+          aws-region: us-east-2
+          role-duration-seconds: 3600
+      - name: Dump leftover e2e-asb cluster state
+        run: |
+          set -eu
+          if ! command -v kubectl >/dev/null 2>&1; then
+            mkdir -p "$HOME/bin"
+            curl -fsSL -o "$HOME/bin/kubectl" "https://dl.k8s.io/release/$(curl -fsSL https://dl.k8s.io/release/stable.txt)/bin/linux/amd64/kubectl"
+            chmod +x "$HOME/bin/kubectl"
+            export PATH="$HOME/bin:$PATH"
+          fi
+          leftover_clusters() {
+            aws eks list-clusters --query 'clusters' --output text | tr '\t' '\n' | awk '/^e2e-asb-/'
+          }
+          for cluster in $(leftover_clusters); do
+            echo "=== diagnostics for $cluster ==="
+            aws ec2 describe-instances \
+              --filters "Name=tag:kubernetes.io/cluster/${cluster},Values=owned" \
+              --query 'Reservations[].Instances[].{Id:InstanceId,Type:InstanceType,State:State.Name,Nested:CpuOptions.NestedVirtualization}' \
+              --output table || true
+            if aws eks update-kubeconfig --name "$cluster" --region "$AWS_REGION" >/dev/null 2>&1; then
+              kubectl get nodes -o wide || true
+              kubectl get nodepool,ec2nodeclass,nodeclaim -o wide || true
+              kubectl describe nodepool hops-kata || true
+              kubectl describe nodeclaim -l karpenter.sh/nodepool=hops-kata || true
+              kubectl describe ec2nodeclass hops-kata-nested-virt || true
+              kubectl logs -n karpenter -l app.kubernetes.io/name=karpenter --tail=200 || true
+              kubectl get runtimeclass || true
+              kubectl get pods -A -o wide || true
+              kubectl -n agent-sandboxes get sandboxwarmpool,sandbox,pod -o wide || true
+              kubectl -n agent-sandboxes describe sandboxwarmpool default || true
+              kubectl -n agent-sandboxes get events --sort-by=.lastTimestamp || true
+              kubectl -n kata-system get pods -o wide || true
+              kubectl -n default logs job/e2e-sandbox-verify || true
+            else
+              echo "Could not build kubeconfig for $cluster"
+            fi
+          done
+      - name: Delete leftover e2e-asb clusters and nodes
+        run: |
+          set -eu
+          leftover_clusters() {
+            aws eks list-clusters --query 'clusters' --output text | tr '\t' '\n' | awk '/^e2e-asb-/'
+          }
+          for cluster in $(leftover_clusters); do
+            echo "Cleaning leftover cluster $cluster"
+            instance_ids=$(aws ec2 describe-instances \
+              --filters "Name=tag:kubernetes.io/cluster/${cluster},Values=owned" \
+                        "Name=instance-state-name,Values=pending,running,stopping,stopped" \
+              --query 'Reservations[].Instances[].InstanceId' --output text)
+            if [ -n "$instance_ids" ] && [ "$instance_ids" != "None" ]; then
+              echo "Terminating instances: $instance_ids"
+              aws ec2 terminate-instances --instance-ids $instance_ids >/dev/null
+            fi
+            profiles=$(aws eks list-fargate-profiles --cluster-name "$cluster" --query 'fargateProfileNames' --output text || true)
+            for profile in $profiles; do
+              if [ -n "$profile" ] && [ "$profile" != "None" ]; then
+                aws eks delete-fargate-profile --cluster-name "$cluster" --fargate-profile-name "$profile" || true
+              fi
+            done
+            aws eks wait fargate-profile-deleted --cluster-name "$cluster" --fargate-profile-name a-bootstrap 2>/dev/null || true
+            status=$(aws eks describe-cluster --name "$cluster" --query 'cluster.status' --output text 2>/dev/null || echo GONE)
+            if [ "$status" != "DELETING" ] && [ "$status" != "GONE" ]; then
+              aws eks delete-cluster --name "$cluster"
+            fi
+            aws eks wait cluster-deleted --name "$cluster"
+            echo "Cluster $cluster is gone"
+          done
+          remaining=""
+          i=0
+          while [ "$i" -lt 12 ]; do
+            remaining=$(leftover_clusters)
+            if [ -z "$remaining" ]; then
+              break
+            fi
+            echo "Waiting for e2e-asb cluster list to clear:"
+            echo "$remaining"
+            i=$((i + 1))
+            sleep 10
+          done
+          if [ -n "$remaining" ]; then
+            echo "e2e-asb clusters still present:"
+            echo "$remaining"
+            exit 1
+          fi
+          echo "No e2e-asb clusters remain"
 
   publish:
     needs:
       - validate
       - test
+      - e2e
     uses: hops-ops/workflows-crossplane/.github/workflows/publish.yaml@v3.2.0
     secrets: inherit
     with:

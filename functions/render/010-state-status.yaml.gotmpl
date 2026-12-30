@@ -25,12 +25,68 @@
   {{- end }}
 {{- end }}
 
+{{- $sandboxNsReady := true }}
+{{- if and $state.sandboxNamespaceNeeded (ne $state.sandboxNamespace $state.namespace) }}
+  {{- $sandboxNsReady = false }}
+  {{- $sandboxNsEntry := get $observed "sandbox-namespace" | default dict }}
+  {{- $sandboxNsResource := $sandboxNsEntry.resource | default dict }}
+  {{- $sandboxNsStatus := $sandboxNsResource.status | default dict }}
+  {{- range ($sandboxNsStatus.conditions | default list) }}
+    {{- if and (eq .type "Ready") (eq .status "True") }}
+      {{- $sandboxNsReady = true }}
+    {{- end }}
+  {{- end }}
+{{- end }}
+
+{{- $templateReady := true }}
+{{- if $state.sandboxTemplate.enabled }}
+  {{- $templateReady = false }}
+  {{- $templateEntry := get $observed "sandbox-template" | default dict }}
+  {{- $templateResource := $templateEntry.resource | default dict }}
+  {{- $templateStatus := $templateResource.status | default dict }}
+  {{- range ($templateStatus.conditions | default list) }}
+    {{- if and (eq .type "Ready") (eq .status "True") }}
+      {{- $templateReady = true }}
+    {{- end }}
+  {{- end }}
+{{- end }}
+
+{{- $warmPoolReady := true }}
+{{- if $state.warmPool.enabled }}
+  {{- $warmPoolReady = false }}
+  {{- $warmPoolEntry := get $observed "sandbox-warm-pool" | default dict }}
+  {{- $warmPoolResource := $warmPoolEntry.resource | default dict }}
+  {{- $warmPoolStatus := $warmPoolResource.status | default dict }}
+  {{- range ($warmPoolStatus.conditions | default list) }}
+    {{- if and (eq .type "Ready") (eq .status "True") }}
+      {{- $warmPoolReady = true }}
+    {{- end }}
+  {{- end }}
+{{- end }}
+
+{{- $networkPolicyReady := true }}
+{{- if $state.networkPolicy.enabled }}
+  {{- $networkPolicyReady = false }}
+  {{- $npEntry := get $observed "sandbox-networkpolicy" | default dict }}
+  {{- $npResource := $npEntry.resource | default dict }}
+  {{- $npStatus := $npResource.status | default dict }}
+  {{- range ($npStatus.conditions | default list) }}
+    {{- if and (eq .type "Ready") (eq .status "True") }}
+      {{- $networkPolicyReady = true }}
+    {{- end }}
+  {{- end }}
+{{- end }}
+
 {{- $state = set $state "observed" (dict
   "controllerReady" $deployReady
   "namespaceReady" $nsReady
+  "sandboxNamespaceReady" $sandboxNsReady
+  "sandboxTemplateReady" $templateReady
+  "warmPoolReady" $warmPoolReady
+  "networkPolicyReady" $networkPolicyReady
 ) }}
 
-{{- $ready := and $deployReady $nsReady }}
+{{- $ready := and $deployReady $nsReady $sandboxNsReady $templateReady $warmPoolReady $networkPolicyReady }}
 
 {{- $state = set $state "status" (dict
   "ready" $ready

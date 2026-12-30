@@ -31,4 +31,70 @@ spec:
   providerConfigRef:
     name: {{ $state.kubernetesProviderConfigRef.name | quote }}
     kind: {{ $state.kubernetesProviderConfigRef.kind }}
+  readiness:
+    policy: DeriveFromCelQuery
+    celQuery: has(object.status) && (object.spec.replicas == 0 || (has(object.status.readyReplicas) && object.status.readyReplicas >= object.spec.replicas))
+---
+# Keep the extension CRDs until the warm pool object is gone. Deleting a CRD
+# first leaves the Object unable to observe the remote resource, and its
+# finalizer then blocks cluster cleanup.
+apiVersion: protection.crossplane.io/v1beta1
+kind: Usage
+metadata:
+  name: {{ $state.name }}-delete-warmpool-before-warmpool-crd
+  annotations:
+    {{ setResourceNameAnnotation "usage-warmpool-crd" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  replayDeletion: true
+  of:
+    apiVersion: kubernetes.m.crossplane.io/v1alpha1
+    kind: Object
+    resourceRef:
+      name: {{ $state.name }}-customresourcedefinition-sandboxwarmpools-extensions-agents-x-k8s-io
+  by:
+    apiVersion: kubernetes.m.crossplane.io/v1alpha1
+    kind: Object
+    resourceRef:
+      name: {{ $state.name }}-sandbox-warm-pool
+---
+apiVersion: protection.crossplane.io/v1beta1
+kind: Usage
+metadata:
+  name: {{ $state.name }}-delete-warmpool-before-sandbox-crd
+  annotations:
+    {{ setResourceNameAnnotation "usage-sandbox-crd" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  replayDeletion: true
+  of:
+    apiVersion: kubernetes.m.crossplane.io/v1alpha1
+    kind: Object
+    resourceRef:
+      name: {{ $state.name }}-customresourcedefinition-sandboxes-agents-x-k8s-io
+  by:
+    apiVersion: kubernetes.m.crossplane.io/v1alpha1
+    kind: Object
+    resourceRef:
+      name: {{ $state.name }}-sandbox-warm-pool
+---
+apiVersion: protection.crossplane.io/v1beta1
+kind: Usage
+metadata:
+  name: {{ $state.name }}-delete-warmpool-before-claim-crd
+  annotations:
+    {{ setResourceNameAnnotation "usage-claim-crd" }}
+  labels: {{ $state.labels | toJson }}
+spec:
+  replayDeletion: true
+  of:
+    apiVersion: kubernetes.m.crossplane.io/v1alpha1
+    kind: Object
+    resourceRef:
+      name: {{ $state.name }}-customresourcedefinition-sandboxclaims-extensions-agents-x-k8s-io
+  by:
+    apiVersion: kubernetes.m.crossplane.io/v1alpha1
+    kind: Object
+    resourceRef:
+      name: {{ $state.name }}-sandbox-warm-pool
 {{- end }}
