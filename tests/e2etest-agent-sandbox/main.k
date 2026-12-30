@@ -330,7 +330,10 @@ _items = [
                 {
                     apiVersion = "protection.crossplane.io/v1beta1"
                     kind = "Usage"
-                    metadata.name = "e2e-katadeploy-uses-helm-pc"
+                    metadata = {
+                        name = "e2e-katadeploy-uses-helm-pc"
+                        namespace = _namespace
+                    }
                     spec = {
                         replayDeletion = True
                         of = {
@@ -348,7 +351,10 @@ _items = [
                 {
                     apiVersion = "protection.crossplane.io/v1beta1"
                     kind = "Usage"
-                    metadata.name = "e2e-warmpool-uses-k8s-pc"
+                    metadata = {
+                        name = "e2e-warmpool-uses-k8s-pc"
+                        namespace = _namespace
+                    }
                     spec = {
                         replayDeletion = True
                         of = {
@@ -366,7 +372,10 @@ _items = [
                 {
                     apiVersion = "protection.crossplane.io/v1beta1"
                     kind = "Usage"
-                    metadata.name = "e2e-katanodepool-uses-k8s-pc"
+                    metadata = {
+                        name = "e2e-katanodepool-uses-k8s-pc"
+                        namespace = _namespace
+                    }
                     spec = {
                         replayDeletion = True
                         of = {
@@ -422,7 +431,10 @@ _items = [
                 {
                     apiVersion = "kubernetes.m.crossplane.io/v1alpha1"
                     kind = "Object"
-                    metadata.name = "e2e-verify-sa"
+                    metadata = {
+                        name = "e2e-verify-sa"
+                        namespace = _namespace
+                    }
                     spec = {
                         managementPolicies = ["*"]
                         forProvider.manifest = {
@@ -442,7 +454,10 @@ _items = [
                 {
                     apiVersion = "kubernetes.m.crossplane.io/v1alpha1"
                     kind = "Object"
-                    metadata.name = "e2e-verify-role"
+                    metadata = {
+                        name = "e2e-verify-role"
+                        namespace = _namespace
+                    }
                     spec = {
                         managementPolicies = ["*"]
                         forProvider.manifest = {
@@ -501,7 +516,10 @@ _items = [
                 {
                     apiVersion = "kubernetes.m.crossplane.io/v1alpha1"
                     kind = "Object"
-                    metadata.name = "e2e-verify-binding"
+                    metadata = {
+                        name = "e2e-verify-binding"
+                        namespace = _namespace
+                    }
                     spec = {
                         managementPolicies = ["*"]
                         forProvider.manifest = {
@@ -530,7 +548,10 @@ _items = [
                 {
                     apiVersion = "kubernetes.m.crossplane.io/v1alpha1"
                     kind = "Object"
-                    metadata.name = "e2e-verify-script"
+                    metadata = {
+                        name = "e2e-verify-script"
+                        namespace = _namespace
+                    }
                     spec = {
                         managementPolicies = ["*"]
                         forProvider.manifest = {
@@ -553,7 +574,10 @@ _items = [
                 {
                     apiVersion = "kubernetes.m.crossplane.io/v1alpha1"
                     kind = "Object"
-                    metadata.name = "e2e-verify-job"
+                    metadata = {
+                        name = "e2e-verify-job"
+                        namespace = _namespace
+                    }
                     spec = {
                         managementPolicies = ["*"]
                         forProvider.manifest = {

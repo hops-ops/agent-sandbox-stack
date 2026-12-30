@@ -26,9 +26,8 @@ dump_kata_capacity() {
   kubectl describe nodeclaim -l karpenter.sh/nodepool=hops-kata || true
   kubectl describe ec2nodeclass hops-kata-nested-virt || true
   echo "=== Karpenter logs ==="
-  # aws-eks-cluster installs Karpenter in a namespace named after the cluster.
-  kubectl get pods -A -l app.kubernetes.io/name=karpenter -o wide || true
-  kubectl logs -A -l app.kubernetes.io/name=karpenter --tail=200 || true
+  kubectl get pods -n karpenter -l app.kubernetes.io/name=karpenter -o wide || true
+  kubectl logs -n karpenter -l app.kubernetes.io/name=karpenter --tail=200 || true
   echo "=== sandbox pods ==="
   kubectl -n "$NS" get sandboxwarmpool,sandbox,pod -o wide || true
   kubectl -n "$NS" describe pod || true
