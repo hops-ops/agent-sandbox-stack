@@ -277,6 +277,52 @@ _items = [
                         }
                     }
                 }
+            ]
+
+            manifests = [
+                # Chainsaw deletes these manifests in apply order and waits for
+                # each deletion. AgentSandboxStack goes first, then KataStack,
+                # so kata-deploy can uninstall while Karpenter nodes still exist.
+                # The kata-deploy post-delete hook has no tolerations and cannot
+                # schedule on Fargate after the cluster starts deleting nodes.
+                stacksv1alpha1.AgentSandboxStack {
+                    metadata = {
+                        name = _test_name
+                        namespace = _namespace
+                    }
+                    spec = {
+                        clusterName = _test_name
+                        labels = {
+                            "hops.ops.com.ai/e2etest" = "true"
+                            "hops.ops.com.ai/test-run" = _now
+                        }
+                        sandboxRouter.enabled = False
+                        # Match KataStack v0.0.2 nested-virt nodes: amd64,
+                        # label kata.hops.ops.com.ai/enabled=true, and the
+                        # permanent taint kata.hops.ops.com.ai/enabled=true:NoSchedule.
+                        # The default image is the multi-arch python runtime,
+                        # and the default resources fit a 2 vCPU Kata node.
+                        sandboxTemplate = {
+                            runtimeClassName = "kata-clh"
+                            nodeSelector = {
+                                "kata.hops.ops.com.ai/enabled" = "true"
+                            }
+                            tolerations = [
+                                {
+                                    key = "kata.hops.ops.com.ai/enabled"
+                                    operator = "Equal"
+                                    value = "true"
+                                    effect = "NoSchedule"
+                                }
+                            ]
+                        }
+                        warmPool = {
+                            enabled = True
+                            replicas = 1
+                        }
+                        networkPolicy.enabled = True
+                    }
+                }
                 {
                     apiVersion = "hops.ops.com.ai/v1alpha1"
                     kind = "KataStack"
@@ -319,113 +365,6 @@ _items = [
                                 }
                             ]
                         }
-                    }
-                }
-            ]
-
-            manifests = [
-                # Applied first so reverse-order cleanup deletes these usages last.
-                # They keep the cluster ProviderConfigs until Kata and sandbox
-                # objects are gone, even if the cluster XR deletion starts early.
-                {
-                    apiVersion = "protection.crossplane.io/v1beta1"
-                    kind = "Usage"
-                    metadata = {
-                        name = "e2e-katadeploy-uses-helm-pc"
-                        namespace = _namespace
-                    }
-                    spec = {
-                        replayDeletion = True
-                        of = {
-                            apiVersion = "helm.m.crossplane.io/v1beta1"
-                            kind = "ProviderConfig"
-                            resourceRef.name = _test_name
-                        }
-                        by = {
-                            apiVersion = "helm.m.crossplane.io/v1beta1"
-                            kind = "Release"
-                            resourceRef.name = "kata-deploy"
-                        }
-                    }
-                }
-                {
-                    apiVersion = "protection.crossplane.io/v1beta1"
-                    kind = "Usage"
-                    metadata = {
-                        name = "e2e-warmpool-uses-k8s-pc"
-                        namespace = _namespace
-                    }
-                    spec = {
-                        replayDeletion = True
-                        of = {
-                            apiVersion = "kubernetes.m.crossplane.io/v1alpha1"
-                            kind = "ProviderConfig"
-                            resourceRef.name = _test_name
-                        }
-                        by = {
-                            apiVersion = "kubernetes.m.crossplane.io/v1alpha1"
-                            kind = "Object"
-                            resourceRef.name = _test_name + "-sandbox-warm-pool"
-                        }
-                    }
-                }
-                {
-                    apiVersion = "protection.crossplane.io/v1beta1"
-                    kind = "Usage"
-                    metadata = {
-                        name = "e2e-katanodepool-uses-k8s-pc"
-                        namespace = _namespace
-                    }
-                    spec = {
-                        replayDeletion = True
-                        of = {
-                            apiVersion = "kubernetes.m.crossplane.io/v1alpha1"
-                            kind = "ProviderConfig"
-                            resourceRef.name = _test_name
-                        }
-                        by = {
-                            apiVersion = "kubernetes.m.crossplane.io/v1alpha1"
-                            kind = "Object"
-                            resourceRef.name = "kata-nodepool"
-                        }
-                    }
-                }
-                stacksv1alpha1.AgentSandboxStack {
-                    metadata = {
-                        name = _test_name
-                        namespace = _namespace
-                    }
-                    spec = {
-                        clusterName = _test_name
-                        labels = {
-                            "hops.ops.com.ai/e2etest" = "true"
-                            "hops.ops.com.ai/test-run" = _now
-                        }
-                        sandboxRouter.enabled = False
-                        # Match KataStack v0.0.2 nested-virt nodes: amd64,
-                        # label kata.hops.ops.com.ai/enabled=true, and the
-                        # permanent taint kata.hops.ops.com.ai/enabled=true:NoSchedule.
-                        # The default image is the multi-arch python runtime,
-                        # and the default resources fit a 2 vCPU Kata node.
-                        sandboxTemplate = {
-                            runtimeClassName = "kata-clh"
-                            nodeSelector = {
-                                "kata.hops.ops.com.ai/enabled" = "true"
-                            }
-                            tolerations = [
-                                {
-                                    key = "kata.hops.ops.com.ai/enabled"
-                                    operator = "Equal"
-                                    value = "true"
-                                    effect = "NoSchedule"
-                                }
-                            ]
-                        }
-                        warmPool = {
-                            enabled = True
-                            replicas = 1
-                        }
-                        networkPolicy.enabled = True
                     }
                 }
                 {
@@ -625,6 +564,72 @@ _items = [
                         readiness = {
                             policy = "DeriveFromCelQuery"
                             celQuery = "has(object.status.succeeded) && object.status.succeeded > 0"
+                        }
+                    }
+                }
+                # Applied last so apply-order cleanup deletes these usages last.
+                # They keep the cluster ProviderConfigs until Kata and sandbox
+                # objects are gone.
+                {
+                    apiVersion = "protection.crossplane.io/v1beta1"
+                    kind = "Usage"
+                    metadata = {
+                        name = "e2e-katadeploy-uses-helm-pc"
+                        namespace = _namespace
+                    }
+                    spec = {
+                        replayDeletion = True
+                        of = {
+                            apiVersion = "helm.m.crossplane.io/v1beta1"
+                            kind = "ProviderConfig"
+                            resourceRef.name = _test_name
+                        }
+                        by = {
+                            apiVersion = "helm.m.crossplane.io/v1beta1"
+                            kind = "Release"
+                            resourceRef.name = "kata-deploy"
+                        }
+                    }
+                }
+                {
+                    apiVersion = "protection.crossplane.io/v1beta1"
+                    kind = "Usage"
+                    metadata = {
+                        name = "e2e-warmpool-uses-k8s-pc"
+                        namespace = _namespace
+                    }
+                    spec = {
+                        replayDeletion = True
+                        of = {
+                            apiVersion = "kubernetes.m.crossplane.io/v1alpha1"
+                            kind = "ProviderConfig"
+                            resourceRef.name = _test_name
+                        }
+                        by = {
+                            apiVersion = "kubernetes.m.crossplane.io/v1alpha1"
+                            kind = "Object"
+                            resourceRef.name = _test_name + "-sandbox-warm-pool"
+                        }
+                    }
+                }
+                {
+                    apiVersion = "protection.crossplane.io/v1beta1"
+                    kind = "Usage"
+                    metadata = {
+                        name = "e2e-katanodepool-uses-k8s-pc"
+                        namespace = _namespace
+                    }
+                    spec = {
+                        replayDeletion = True
+                        of = {
+                            apiVersion = "kubernetes.m.crossplane.io/v1alpha1"
+                            kind = "ProviderConfig"
+                            resourceRef.name = _test_name
+                        }
+                        by = {
+                            apiVersion = "kubernetes.m.crossplane.io/v1alpha1"
+                            kind = "Object"
+                            resourceRef.name = "kata-nodepool"
                         }
                     }
                 }

@@ -52,21 +52,22 @@ jobs:
           "PRIVATE_SUBNET_ID_A": "${{ vars.PRIVATE_SUBNET_ID_A || 'subnet-0ba2f584c25e9435d' }}",
           "PRIVATE_SUBNET_ID_B": "${{ vars.PRIVATE_SUBNET_ID_B || 'subnet-02e4d512f8859e684' }}"
         }
-      # Failure debug deletes every listed type. Keep KataStack and the cluster
-      # out of this list so they are removed later by delete-extra-resources,
-      # after AgentSandboxStack children are gone.
+      # Failure debug deletes AgentSandboxStack, then waits for KataStack.
+      # kata-deploy's uninstall hook needs a schedulable Karpenter node, so the
+      # cluster stays up until KataStack is gone. delete-extra-resources then
+      # removes the EKS cluster.
       debug-resource-types: |
         [
-          "agentsandboxstacks.hops.ops.com.ai"
+          "agentsandboxstacks.hops.ops.com.ai",
+          "katastacks.hops.ops.com.ai"
         ]
       delete-extra-resources: |
         [
-          "katastacks.hops.ops.com.ai",
           "eksclusters.aws.hops.ops.com.ai"
         ]
       timeout-minutes: 80
       cleanup-timeout-minutes: 20
-      delete-extra-resources-timeout-minutes: 15
+      delete-extra-resources-timeout-minutes: 25
 
   # Runs beside the live e2e so NodeClaim, NodePool, pod events, and Karpenter
   # logs are printed while the cluster still exists. The e2e job tears the
@@ -111,6 +112,8 @@ jobs:
             kubectl -n agent-sandboxes describe pod || true
             kubectl -n agent-sandboxes get events --sort-by=.lastTimestamp || true
             kubectl get runtimeclass kata-clh -o yaml || true
+            kubectl -n kata-system get pods,jobs,daemonsets -o wide || true
+            kubectl -n kata-system describe job kata-deploy-rb-cleanup || true
             kubectl -n default logs job/e2e-sandbox-verify --tail=200 || true
           }
           seen=""
