@@ -33,7 +33,7 @@ spec:
     kind: {{ $state.kubernetesProviderConfigRef.kind }}
   readiness:
     policy: DeriveFromCelQuery
-    celQuery: has(object.status) && has(object.status.readyReplicas) && object.status.readyReplicas >= object.spec.replicas
+    celQuery: has(object.status) && (object.spec.replicas == 0 || (has(object.status.readyReplicas) && object.status.readyReplicas >= object.spec.replicas))
 ---
 # Keep the extension CRDs until the warm pool object is gone. Deleting a CRD
 # first leaves the Object unable to observe the remote resource, and its
