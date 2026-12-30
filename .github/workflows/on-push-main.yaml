@@ -99,6 +99,8 @@ jobs:
             cluster="$1"
             echo "=== live diagnostics for $cluster $(date -u +%H:%M:%S) ==="
             aws eks update-kubeconfig --name "$cluster" --region "$AWS_REGION" >/dev/null
+            # Print verifier output first. Cleanup deletes the Job soon after it finishes.
+            kubectl -n default logs job/e2e-sandbox-verify --tail=200 || true
             kubectl get events -A --sort-by=.lastTimestamp || true
             kubectl get nodes -o wide || true
             kubectl get nodepool,ec2nodeclass,nodeclaim -o wide || true
@@ -114,7 +116,6 @@ jobs:
             kubectl get runtimeclass kata-clh -o yaml || true
             kubectl -n kata-system get pods,jobs,daemonsets -o wide || true
             kubectl -n kata-system describe job kata-deploy-rb-cleanup || true
-            kubectl -n default logs job/e2e-sandbox-verify --tail=200 || true
           }
           seen=""
           i=0
