@@ -407,7 +407,7 @@ _items = [
                                 {
                                     apiGroups = [""]
                                     resources = ["pods", "pods/exec", "pods/log", "services", "nodes", "namespaces", "events"]
-                                    verbs = ["get", "list", "watch", "create"]
+                                    verbs = ["get", "list", "watch", "create", "delete"]
                                 }
                                 {
                                     apiGroups = ["karpenter.sh"]

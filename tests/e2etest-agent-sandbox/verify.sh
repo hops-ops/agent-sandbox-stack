@@ -37,8 +37,38 @@ dump_kata_capacity() {
 
 fail() {
   printf 'FAIL: %s\n' "$*" >&2
+  kubectl -n default delete pod e2e-imds-control --ignore-not-found --wait=false >/dev/null 2>&1 || true
   dump_kata_capacity
   exit 1
+}
+
+# Print reachable:<status> when IMDS answers, including HTTP errors.
+# Print blocked:<reason> when the connection does not complete.
+# A kubectl exec failure is returned separately so it is not treated as a block.
+probe_imds() {
+  probe_ns="$1"
+  probe_pod="$2"
+  probe_container="$3"
+  probe_rc=0
+  probe_out=$(kubectl -n "$probe_ns" exec "$probe_pod" -c "$probe_container" -- python -c 'import urllib.request, urllib.error
+try:
+    resp = urllib.request.urlopen("http://169.254.169.254/latest/meta-data/", timeout=3)
+    print("reachable:%s" % resp.status)
+except urllib.error.HTTPError as err:
+    print("reachable:%s" % err.code)
+except Exception as err:
+    print("blocked:%s" % err.__class__.__name__)
+' 2>&1) || probe_rc=$?
+  if [ "$probe_rc" -ne 0 ]; then
+    printf 'error:exec rc=%s output=%s\n' "$probe_rc" "$probe_out"
+    return 0
+  fi
+  printf '%s\n' "$probe_out"
+}
+
+control_ready() {
+  phase=$(kubectl -n default get pod e2e-imds-control -o jsonpath='{.status.phase}' 2>/dev/null || true)
+  [ "$phase" = "Running" ]
 }
 
 nodeclaim_present() {
@@ -173,25 +203,90 @@ log "workload output=${WORK}"
 log "=== NetworkPolicy / IMDS check ==="
 kubectl -n "$NS" get networkpolicy agent-sandbox-isolation >/dev/null 2>&1 || fail "namespace NetworkPolicy agent-sandbox-isolation is missing"
 
+POLICY_EXCEPT=$(kubectl -n "$NS" get networkpolicy agent-sandbox-isolation -o jsonpath='{range .spec.egress[*].to[*].ipBlock.except[*]}{.}{"\n"}{end}' 2>/dev/null || true)
+log "networkpolicy except:"
+log "$POLICY_EXCEPT"
+echo "$POLICY_EXCEPT" | grep -qx '169.254.169.254/32' || fail "NetworkPolicy agent-sandbox-isolation does not except 169.254.169.254/32"
+
 CNI_AGENT=$(kubectl -n kube-system get ds aws-node -o jsonpath='{range .spec.template.spec.containers[*]}{.name}{"\n"}{end}' 2>/dev/null || true)
 log "aws-node containers:"
 log "$CNI_AGENT"
-ENFORCING=0
-echo "$CNI_AGENT" | grep -q 'aws-network-policy-agent' && ENFORCING=1
+echo "$CNI_AGENT" | grep -qx 'aws-eks-nodeagent' || fail "aws-node daemonset does not include container aws-eks-nodeagent"
 
-IMDS_OUT=""
-IMDS_RC=0
-IMDS_OUT=$(kubectl -n "$NS" exec "$POD" -c "$CONTAINER" -- python -c 'import urllib.request; print(urllib.request.urlopen("http://169.254.169.254/latest/meta-data/", timeout=3).status)' 2>&1) || IMDS_RC=$?
-log "IMDS probe rc=${IMDS_RC} output=${IMDS_OUT}"
+NP_ENABLED=$(kubectl -n kube-system get ds aws-node -o jsonpath='{range .spec.template.spec.containers[?(@.name=="aws-node")].env[?(@.name=="ENABLE_NETWORK_POLICY")]}{.value}{end}' 2>/dev/null || true)
+log "ENABLE_NETWORK_POLICY=${NP_ENABLED}"
+[ "$NP_ENABLED" = "true" ] || fail "VPC CNI ENABLE_NETWORK_POLICY is '${NP_ENABLED}', expected true"
 
-if [ "$ENFORCING" -eq 1 ]; then
-  if [ "$IMDS_RC" -eq 0 ]; then
-    fail "VPC CNI network policy agent is present but sandbox reached 169.254.169.254"
-  fi
-  log "NetworkPolicy guarantee: IMDS 169.254.169.254 is blocked"
-else
-  log "CAVEAT: cluster CNI is not enforcing NetworkPolicy (aws-network-policy-agent not running). IMDS probe rc=${IMDS_RC}."
-fi
+NODEAGENT_READY=$(kubectl -n kube-system get pod -l k8s-app=aws-node --field-selector "spec.nodeName=${NODE}" -o jsonpath='{range .items[0].status.containerStatuses[?(@.name=="aws-eks-nodeagent")]}{.ready}{end}' 2>/dev/null || true)
+log "aws-eks-nodeagent ready on ${NODE}=${NODEAGENT_READY}"
+[ "$NODEAGENT_READY" = "true" ] || fail "aws-eks-nodeagent is not ready on sandbox node ${NODE}"
+
+# Same node and Kata runtime, but outside agent-sandboxes, so this pod is not
+# selected by agent-sandbox-isolation. A reachable IMDS response here rules out
+# hop-limit and Kata networking as the reason the sandbox probe fails.
+log "=== start Kata control pod without the sandbox NetworkPolicy ==="
+kubectl -n default delete pod e2e-imds-control --ignore-not-found --wait=true --timeout=60s >/dev/null 2>&1 || true
+cat <<EOF | kubectl apply -f -
+apiVersion: v1
+kind: Pod
+metadata:
+  name: e2e-imds-control
+  namespace: default
+spec:
+  restartPolicy: Never
+  runtimeClassName: ${RUNTIME}
+  nodeName: ${NODE}
+  tolerations:
+  - key: kata.hops.ops.com.ai/enabled
+    operator: Equal
+    value: "true"
+    effect: NoSchedule
+  containers:
+  - name: control
+    image: registry.k8s.io/agent-sandbox/python-runtime-sandbox:v1.0.15
+    imagePullPolicy: IfNotPresent
+    command: ["python", "-c", "import time; time.sleep(600)"]
+    resources:
+      requests:
+        cpu: 50m
+        memory: 64Mi
+      limits:
+        cpu: 200m
+        memory: 128Mi
+EOF
+
+wait_until "IMDS control pod Running" control_ready
+CONTROL_RUNTIME=$(kubectl -n default get pod e2e-imds-control -o jsonpath='{.spec.runtimeClassName}')
+CONTROL_NODE=$(kubectl -n default get pod e2e-imds-control -o jsonpath='{.spec.nodeName}')
+log "control runtimeClassName=${CONTROL_RUNTIME} node=${CONTROL_NODE}"
+[ "$CONTROL_RUNTIME" = "$RUNTIME" ] || fail "control pod runtimeClassName is '${CONTROL_RUNTIME}', expected ${RUNTIME}"
+[ "$CONTROL_NODE" = "$NODE" ] || fail "control pod is on '${CONTROL_NODE}', expected sandbox node ${NODE}"
+
+CONTROL_IMDS=$(probe_imds default e2e-imds-control control)
+log "control IMDS probe=${CONTROL_IMDS}"
+case "$CONTROL_IMDS" in
+  reachable:*)
+    ;;
+  *)
+    fail "control pod without the sandbox NetworkPolicy could not reach IMDS (${CONTROL_IMDS}); sandbox timeout would not prove the policy"
+    ;;
+esac
+
+SANDBOX_IMDS=$(probe_imds "$NS" "$POD" "$CONTAINER")
+log "sandbox IMDS probe=${SANDBOX_IMDS}"
+case "$SANDBOX_IMDS" in
+  blocked:*)
+    log "NetworkPolicy guarantee: control pod reached IMDS (${CONTROL_IMDS}) and sandbox IMDS is blocked (${SANDBOX_IMDS})"
+    ;;
+  reachable:*)
+    fail "sandbox reached 169.254.169.254 (${SANDBOX_IMDS}) while NetworkPolicy is enforced"
+    ;;
+  *)
+    fail "sandbox IMDS probe did not run (${SANDBOX_IMDS})"
+    ;;
+esac
+
+kubectl -n default delete pod e2e-imds-control --ignore-not-found --wait=false >/dev/null 2>&1 || true
 
 log "=== delete claim ==="
 kubectl -n "$NS" delete sandboxclaim "$CLAIM" --wait=true --timeout=120s || true
