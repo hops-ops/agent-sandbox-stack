@@ -213,13 +213,18 @@ log "aws-node containers:"
 log "$CNI_AGENT"
 echo "$CNI_AGENT" | grep -qx 'aws-eks-nodeagent' || fail "aws-node daemonset does not include container aws-eks-nodeagent"
 
-NP_ENABLED=$(kubectl -n kube-system get ds aws-node -o jsonpath='{range .spec.template.spec.containers[?(@.name=="aws-node")].env[?(@.name=="ENABLE_NETWORK_POLICY")]}{.value}{end}' 2>/dev/null || true)
-log "ENABLE_NETWORK_POLICY=${NP_ENABLED}"
-[ "$NP_ENABLED" = "true" ] || fail "VPC CNI ENABLE_NETWORK_POLICY is '${NP_ENABLED}', expected true"
+# EKS enables enforcement with --enable-network-policy on aws-eks-nodeagent.
+NP_ARGS=$(kubectl -n kube-system get ds aws-node -o jsonpath='{range .spec.template.spec.containers[?(@.name=="aws-eks-nodeagent")].args[*]}{.}{"\n"}{end}' 2>/dev/null || true)
+log "aws-eks-nodeagent args:"
+log "$NP_ARGS"
+echo "$NP_ARGS" | grep -qx -- '--enable-network-policy=true' || fail "aws-eks-nodeagent is not running with --enable-network-policy=true"
 
-NODEAGENT_READY=$(kubectl -n kube-system get pod -l k8s-app=aws-node --field-selector "spec.nodeName=${NODE}" -o jsonpath='{range .items[0].status.containerStatuses[?(@.name=="aws-eks-nodeagent")]}{.ready}{end}' 2>/dev/null || true)
-log "aws-eks-nodeagent ready on ${NODE}=${NODEAGENT_READY}"
-[ "$NODEAGENT_READY" = "true" ] || fail "aws-eks-nodeagent is not ready on sandbox node ${NODE}"
+nodeagent_ready() {
+  ready=$(kubectl -n kube-system get pod -l k8s-app=aws-node --field-selector "spec.nodeName=${NODE}" -o jsonpath='{range .items[0].status.containerStatuses[?(@.name=="aws-eks-nodeagent")]}{.ready}{end}' 2>/dev/null || true)
+  [ "$ready" = "true" ]
+}
+wait_until "aws-eks-nodeagent ready on ${NODE}" nodeagent_ready
+log "aws-eks-nodeagent ready on ${NODE}=true"
 
 # Same node and Kata runtime, but outside agent-sandboxes, so this pod is not
 # selected by agent-sandbox-isolation. A reachable IMDS response here rules out
