@@ -15,6 +15,14 @@ AgentSandboxStack installs the upstream controller and CRDs, then applies hops-o
 - Opt-in sandbox namespace NetworkPolicy that denies RFC1918 and IMDS egress
 - `automountServiceAccountToken: false` on the default template
 
+## OpenShell
+
+`spec.openshell.enabled` defaults to false. Existing claims, templates, and warm pools stay unchanged.
+
+When it is true, this stack creates the OpenShell sandbox namespace, default `openshell`, and labels it `hops.ops.com.ai/openshell=true`. A SandboxTemplate enabled at the same time uses `spec.openshell.runtimeClassName` when that field is set. Claims then land in the namespace OpenShellStack uses for gateway-created sandboxes.
+
+Agent Sandbox claims do not apply Landlock, egress policy, or credential brokering. Those controls come from the OpenShell gateway. Create enforced workloads with `openshell sandbox create`. Install the gateway with [`hops-ops/openshell-stack`](https://github.com/hops-ops/openshell-stack). This stack still owns the Agent Sandbox controller, and OpenShellStack does not install a second copy.
+
 Kata runtime classes and nested-virtualization nodes come from `hops-ops/kata-stack` v0.0.2. Set `spec.sandboxTemplate.nodeSelector` to `kata.hops.ops.com.ai/enabled=true` and tolerate the permanent node taint `kata.hops.ops.com.ai/enabled=true:NoSchedule`. KataStack labels those nodes for the kata-deploy 4.5 RuntimeClass selectors and uses a separate startup taint, `kata.hops.ops.com.ai/enabled-not-ready`, which kata-deploy removes after the runtime is ready.
 
 ## What Gets Deployed

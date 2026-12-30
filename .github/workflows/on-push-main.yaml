@@ -29,7 +29,8 @@ jobs:
         [
           { "example": "examples/agentsandboxstacks/minimal.yaml" },
           { "example": "examples/agentsandboxstacks/kata-warm-pool.yaml" },
-          { "example": "examples/agentsandboxstacks/custom-runtime.yaml" }
+          { "example": "examples/agentsandboxstacks/custom-runtime.yaml" },
+          { "example": "examples/agentsandboxstacks/openshell.yaml" }
         ]
       api_path: apis/agentsandboxstacks
       error_on_missing_schemas: true

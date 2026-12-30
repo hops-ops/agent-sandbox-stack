@@ -117,7 +117,25 @@
   {{- end }}
 {{- end }}
 
-{{- $sandboxNamespaceNeeded := or $templateEnabled $warmPoolEnabled $npEnabled }}
+{{- $openshell := $spec.openshell | default dict }}
+{{- $openshellEnabled := false }}
+{{- if hasKey $openshell "enabled" }}{{- $openshellEnabled = $openshell.enabled }}{{- end }}
+{{- $openshellNamespace := $openshell.sandboxNamespace | default "openshell" }}
+{{- $openshellRuntime := $openshell.runtimeClassName | default "" }}
+{{- if $openshellEnabled }}
+  {{- if not (hasKey $spec "sandboxNamespace") }}
+    {{- $sandboxNamespace = $openshellNamespace }}
+  {{- end }}
+  {{- if and $templateEnabled (ne $openshellRuntime "") }}
+    {{- $runtimeClassName = $openshellRuntime }}
+  {{- end }}
+{{- end }}
+
+{{- $sandboxNamespaceNeeded := or $templateEnabled $warmPoolEnabled $npEnabled $openshellEnabled }}
+{{- $sandboxNamespaceLabels := $labels }}
+{{- if $openshellEnabled }}
+  {{- $sandboxNamespaceLabels = merge $labels (dict "hops.ops.com.ai/openshell" "true") }}
+{{- end }}
 
 # ==============================================================================
 # Initialize $state
@@ -131,6 +149,12 @@
   "namespace" $namespace
   "sandboxNamespace" $sandboxNamespace
   "sandboxNamespaceNeeded" $sandboxNamespaceNeeded
+  "sandboxNamespaceLabels" $sandboxNamespaceLabels
+  "openshell" (dict
+    "enabled" $openshellEnabled
+    "sandboxNamespace" $openshellNamespace
+    "runtimeClassName" $openshellRuntime
+  )
   "version" $version
   "vendoredVersion" $vendoredVersion
   "manifestURL" $manifestURL

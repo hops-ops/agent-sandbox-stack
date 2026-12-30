@@ -333,6 +333,71 @@ _items = [
         }
     }
 
+    # OpenShell placement is opt-in. The default install does not create the
+    # OpenShell sandbox namespace.
+    metav1alpha1.CompositionTest {
+        metadata.name = "openshell-disabled-by-default"
+        spec = {
+            compositionPath = "apis/agentsandboxstacks/composition.yaml"
+            xrdPath = "apis/agentsandboxstacks/definition.yaml"
+            timeoutSeconds = 60
+            validate = False
+            xr = stacksv1alpha1.AgentSandboxStack {
+                metadata.name = "agent-sandbox"
+                spec.clusterName = "my-cluster"
+            }
+            assertResources = [
+                {
+                    apiVersion = "kubernetes.m.crossplane.io/v1alpha1"
+                    kind = "Object"
+                    metadata.name = "agent-sandbox-namespace"
+                    spec.forProvider.manifest.metadata.name = "agent-sandbox-system"
+                }
+            ]
+        }
+    }
+
+    # When enabled, the template lands in the OpenShell sandbox namespace.
+    metav1alpha1.CompositionTest {
+        metadata.name = "openshell-opt-in-places-template"
+        spec = {
+            compositionPath = "apis/agentsandboxstacks/composition.yaml"
+            xrdPath = "apis/agentsandboxstacks/definition.yaml"
+            timeoutSeconds = 60
+            validate = False
+            xr = stacksv1alpha1.AgentSandboxStack {
+                metadata.name = "agent-sandbox"
+                spec = {
+                    clusterName = "my-cluster"
+                    openshell = {
+                        enabled = True
+                        sandboxNamespace = "openshell"
+                        runtimeClassName = "kata-clh"
+                    }
+                    sandboxTemplate.enabled = True
+                }
+            }
+            assertResources = [
+                {
+                    apiVersion = "kubernetes.m.crossplane.io/v1alpha1"
+                    kind = "Object"
+                    metadata.name = "agent-sandbox-sandbox-namespace"
+                    spec.forProvider.manifest.metadata.name = "openshell"
+                    spec.forProvider.manifest.metadata.labels = {
+                        "hops.ops.com.ai/openshell" = "true"
+                    }
+                }
+                {
+                    apiVersion = "kubernetes.m.crossplane.io/v1alpha1"
+                    kind = "Object"
+                    metadata.name = "agent-sandbox-sandbox-template"
+                    spec.forProvider.manifest.metadata.namespace = "openshell"
+                    spec.forProvider.manifest.spec.podTemplate.spec.runtimeClassName = "kata-clh"
+                }
+            ]
+        }
+    }
+
     # A zero-sized warm pool is valid. Upstream omits readyReplicas when the
     # count is zero, so readiness must not require that field in this case.
     metav1alpha1.CompositionTest {
