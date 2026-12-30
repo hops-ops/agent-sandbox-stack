@@ -101,6 +101,8 @@ jobs:
             aws eks update-kubeconfig --name "$cluster" --region "$AWS_REGION" >/dev/null
             # Print verifier output first. Cleanup deletes the Job soon after it finishes.
             kubectl -n default logs job/e2e-sandbox-verify || true
+            echo "=== persisted verifier log ==="
+            kubectl -n default get configmap e2e-verify-result -o go-template='{{index .data "verify.log"}}{{"\n"}}' || true
             kubectl get events -A --sort-by=.lastTimestamp || true
             kubectl get nodes -o wide || true
             kubectl get nodepool,ec2nodeclass,nodeclaim -o wide || true

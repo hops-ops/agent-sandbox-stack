@@ -410,6 +410,11 @@ _items = [
                                     verbs = ["get", "list", "watch", "create", "delete"]
                                 }
                                 {
+                                    apiGroups = [""]
+                                    resources = ["configmaps"]
+                                    verbs = ["get", "create", "update", "patch"]
+                                }
+                                {
                                     apiGroups = ["karpenter.sh"]
                                     resources = ["nodepools", "nodeclaims"]
                                     verbs = ["get", "list", "watch"]
@@ -536,7 +541,9 @@ _items = [
                                         {
                                             name = "verify"
                                             image = "docker.io/alpine/k8s:1.33.4"
-                                            command = ["/bin/sh", "/scripts/verify.sh"]
+                                            # Chainsaw deletes the Job as soon as it succeeds, so persist
+                                            # the verifier log in a ConfigMap that is not a test manifest.
+                                            command = ["/bin/sh", "-c", "/bin/sh /scripts/verify.sh > /tmp/verify.log 2>&1; rc=$?; cat /tmp/verify.log; kubectl -n default create configmap e2e-verify-result --from-file=verify.log=/tmp/verify.log --dry-run=client -o yaml | kubectl apply -f - || true; exit $rc"]
                                             volumeMounts = [
                                                 {
                                                     name = "scripts"
