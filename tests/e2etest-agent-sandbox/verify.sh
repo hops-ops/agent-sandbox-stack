@@ -203,7 +203,8 @@ log "workload output=${WORK}"
 log "=== NetworkPolicy / IMDS check ==="
 kubectl -n "$NS" get networkpolicy agent-sandbox-isolation >/dev/null 2>&1 || fail "namespace NetworkPolicy agent-sandbox-isolation is missing"
 
-POLICY_EXCEPT=$(kubectl -n "$NS" get networkpolicy agent-sandbox-isolation -o jsonpath='{range .spec.egress[*].to[*].ipBlock.except[*]}{.}{"\n"}{end}' 2>/dev/null || true)
+# kubectl jsonpath range drops ipBlock.except when an earlier egress rule has no ipBlock.
+POLICY_EXCEPT=$(kubectl -n "$NS" get networkpolicy agent-sandbox-isolation -o go-template='{{range .spec.egress}}{{range .to}}{{with .ipBlock}}{{range .except}}{{.}}{{"\n"}}{{end}}{{end}}{{end}}{{end}}' 2>/dev/null || true)
 log "networkpolicy except:"
 log "$POLICY_EXCEPT"
 echo "$POLICY_EXCEPT" | grep -qx '169.254.169.254/32' || fail "NetworkPolicy agent-sandbox-isolation does not except 169.254.169.254/32"
@@ -214,13 +215,14 @@ log "$CNI_AGENT"
 echo "$CNI_AGENT" | grep -qx 'aws-eks-nodeagent' || fail "aws-node daemonset does not include container aws-eks-nodeagent"
 
 # EKS enables enforcement with --enable-network-policy on aws-eks-nodeagent.
-NP_ARGS=$(kubectl -n kube-system get ds aws-node -o jsonpath='{range .spec.template.spec.containers[?(@.name=="aws-eks-nodeagent")].args[*]}{.}{"\n"}{end}' 2>/dev/null || true)
+# kubectl jsonpath range over a filtered container's args returns empty.
+NP_ARGS=$(kubectl -n kube-system get ds aws-node -o go-template='{{range .spec.template.spec.containers}}{{if eq .name "aws-eks-nodeagent"}}{{range .args}}{{.}}{{"\n"}}{{end}}{{end}}{{end}}' 2>/dev/null || true)
 log "aws-eks-nodeagent args:"
 log "$NP_ARGS"
 echo "$NP_ARGS" | grep -qx -- '--enable-network-policy=true' || fail "aws-eks-nodeagent is not running with --enable-network-policy=true"
 
 nodeagent_ready() {
-  ready=$(kubectl -n kube-system get pod -l k8s-app=aws-node --field-selector "spec.nodeName=${NODE}" -o jsonpath='{range .items[0].status.containerStatuses[?(@.name=="aws-eks-nodeagent")]}{.ready}{end}' 2>/dev/null || true)
+  ready=$(kubectl -n kube-system get pod -l k8s-app=aws-node --field-selector "spec.nodeName=${NODE}" -o go-template='{{range .items}}{{range .status.containerStatuses}}{{if eq .name "aws-eks-nodeagent"}}{{.ready}}{{end}}{{end}}{{end}}' 2>/dev/null || true)
   [ "$ready" = "true" ]
 }
 wait_until "aws-eks-nodeagent ready on ${NODE}" nodeagent_ready
