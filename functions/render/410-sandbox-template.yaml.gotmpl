@@ -2,6 +2,7 @@
 #
 # Optional default SandboxTemplate (extensions.agents.x-k8s.io/v1beta1).
 # Kata-first: runtimeClassName defaults to kata-clh.
+# spec.isolation: gvisor switches the default to the gvisor RuntimeClass.
 #
 
 {{- if $state.sandboxTemplate.enabled }}

@@ -12,6 +12,7 @@ AgentSandboxStack installs the upstream controller and CRDs, then applies hops-o
 - `Sandbox`, `SandboxTemplate`, `SandboxClaim`, and `SandboxWarmPool` at `v1beta1`
 - Optional Go `sandbox-router` for SDK traffic when direct pod port-forwarding is unavailable
 - Opt-in `SandboxTemplate` and `SandboxWarmPool` with `runtimeClassName: kata-clh`
+- Optional `spec.isolation: gvisor` to place those sandboxes on the `gvisor` RuntimeClass from `hops-ops/gvisor-stack`
 - Opt-in sandbox namespace NetworkPolicy that denies RFC1918 and IMDS egress
 - `automountServiceAccountToken: false` on the default template
 
@@ -93,6 +94,24 @@ spec:
 ```
 
 `warmPool.enabled: true` also creates the default `SandboxTemplate`. Set `runtimeClassName` to `kata-qemu` or `gvisor` when those RuntimeClasses are installed.
+
+## gVisor isolation
+
+```yaml
+apiVersion: hops.ops.com.ai/v1alpha1
+kind: AgentSandboxStack
+metadata:
+  name: agent-sandbox
+  namespace: default
+spec:
+  clusterName: production-cluster
+  isolation: gvisor
+  warmPool:
+    enabled: true
+    replicas: 1
+```
+
+`spec.isolation: gvisor` sets `runtimeClassName: gvisor`, selects nodes labeled `gvisor.hops.ops.com.ai/enabled=true`, and tolerates `gvisor.hops.ops.com.ai/enabled=true:NoSchedule`. Those nodes and the RuntimeClass come from `hops-ops/gvisor-stack`. An explicit `sandboxTemplate.runtimeClassName`, `nodeSelector`, or `tolerations` still wins.
 
 ## Network isolation
 
