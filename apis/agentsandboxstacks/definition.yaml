@@ -223,7 +223,7 @@ spec:
                 description: RuntimeClass applied to the default SandboxTemplate when enabled.
                 type: string
               isolation:
-                description: Effective isolation runtime. kata or gvisor.
+                description: Configured isolation mode from spec.isolation. Defaults to kata. An explicit sandboxTemplate.runtimeClassName override is reported separately in runtimeClassName.
                 type: string
               manifestURL:
                 description: Upstream release manifest used for the controller install.
