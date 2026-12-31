@@ -169,6 +169,52 @@ _items = [
     }
 
     # ==========================================================================
+    # Test: isolation gvisor selects the gvisor RuntimeClass and node placement.
+    # ==========================================================================
+    metav1alpha1.CompositionTest {
+        metadata.name = "isolation-gvisor-defaults"
+        spec = {
+            compositionPath = "apis/agentsandboxstacks/composition.yaml"
+            xrdPath = "apis/agentsandboxstacks/definition.yaml"
+            timeoutSeconds = 60
+            validate = False
+            xr = stacksv1alpha1.AgentSandboxStack {
+                metadata.name = "agent-sandbox"
+                spec = {
+                    clusterName = "my-cluster"
+                    isolation = "gvisor"
+                    sandboxTemplate.enabled = True
+                    warmPool = {
+                        enabled = True
+                        replicas = 1
+                    }
+                }
+            }
+            assertResources = [
+                {
+                    apiVersion = "kubernetes.m.crossplane.io/v1alpha1"
+                    kind = "Object"
+                    metadata.name = "agent-sandbox-sandbox-template"
+                    spec.forProvider.manifest.spec.podTemplate.spec = {
+                        runtimeClassName = "gvisor"
+                        nodeSelector = {
+                            "gvisor.hops.ops.com.ai/enabled" = "true"
+                        }
+                        tolerations = [
+                            {
+                                key = "gvisor.hops.ops.com.ai/enabled"
+                                operator = "Equal"
+                                value = "true"
+                                effect = "NoSchedule"
+                            }
+                        ]
+                    }
+                }
+            ]
+        }
+    }
+
+    # ==========================================================================
     # Test 3: custom runtimeClassName override for gvisor.
     # ==========================================================================
     metav1alpha1.CompositionTest {

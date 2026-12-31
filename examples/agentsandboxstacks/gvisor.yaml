@@ -1,0 +1,13 @@
+apiVersion: hops.ops.com.ai/v1alpha1
+kind: AgentSandboxStack
+metadata:
+  name: agent-sandbox
+  namespace: default
+spec:
+  clusterName: production-cluster
+  isolation: gvisor
+  sandboxTemplate:
+    enabled: true
+  warmPool:
+    enabled: true
+    replicas: 1

@@ -95,6 +95,12 @@ spec:
               sandboxNamespace:
                 description: Namespace for optional SandboxTemplate, SandboxWarmPool, and NetworkPolicy resources. Defaults to agent-sandboxes.
                 type: string
+              isolation:
+                description: Isolation runtime for the default SandboxTemplate. Defaults to kata, which keeps runtimeClassName kata-clh. Set gvisor to use the gvisor RuntimeClass from hops-ops/gvisor-stack and that stack's node selector and taint unless those fields are set.
+                type: string
+                enum:
+                - kata
+                - gvisor
               sandboxTemplate:
                 description: Optional default SandboxTemplate for pre-warmed agent pools.
                 type: object
@@ -106,7 +112,7 @@ spec:
                     description: SandboxTemplate name. Defaults to default.
                     type: string
                   runtimeClassName:
-                    description: Pod runtimeClassName. Defaults to kata-clh. Override for kata-qemu, gvisor, or other RuntimeClasses.
+                    description: Pod runtimeClassName. Defaults to kata-clh, or gvisor when spec.isolation is gvisor. Override for kata-qemu or other RuntimeClasses.
                     type: string
                   image:
                     description: Sandbox container image. Defaults to registry.k8s.io/agent-sandbox/python-runtime-sandbox:v1.0.15.
@@ -215,6 +221,9 @@ spec:
                 type: boolean
               runtimeClassName:
                 description: RuntimeClass applied to the default SandboxTemplate when enabled.
+                type: string
+              isolation:
+                description: Effective isolation runtime. kata or gvisor.
                 type: string
               manifestURL:
                 description: Upstream release manifest used for the controller install.

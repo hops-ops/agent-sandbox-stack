@@ -26,7 +26,8 @@ generate-configuration:
 EXAMPLES := \
     examples/agentsandboxstacks/minimal.yaml:: \
     examples/agentsandboxstacks/kata-warm-pool.yaml:: \
-    examples/agentsandboxstacks/custom-runtime.yaml::
+    examples/agentsandboxstacks/custom-runtime.yaml:: \
+    examples/agentsandboxstacks/gvisor.yaml::
 
 render\:all:
 	@tmpdir=$$(mktemp -d); \

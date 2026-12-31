@@ -80,7 +80,15 @@
 {{- end }}
 
 {{- $templateName := $template.name | default "default" }}
-{{- $runtimeClassName := $template.runtimeClassName | default "kata-clh" }}
+{{- $isolation := $spec.isolation | default "kata" }}
+{{- $runtimeClassName := $template.runtimeClassName | default "" }}
+{{- if eq $runtimeClassName "" }}
+  {{- if eq $isolation "gvisor" }}
+    {{- $runtimeClassName = "gvisor" }}
+  {{- else }}
+    {{- $runtimeClassName = "kata-clh" }}
+  {{- end }}
+{{- end }}
 {{- $image := $template.image | default (printf "registry.k8s.io/agent-sandbox/python-runtime-sandbox:%s" $version) }}
 {{- $containerName := $template.containerName | default "sandbox" }}
 {{- $containerPort := 8888 }}
@@ -95,6 +103,17 @@
 {{- end }}
 {{- $nodeSelector := $template.nodeSelector | default dict }}
 {{- $tolerations := $template.tolerations | default list }}
+{{- if and (eq $isolation "gvisor") (eq (len $nodeSelector) 0) }}
+  {{- $nodeSelector = dict "gvisor.hops.ops.com.ai/enabled" "true" }}
+{{- end }}
+{{- if and (eq $isolation "gvisor") (eq (len $tolerations) 0) }}
+  {{- $tolerations = list (dict
+    "key" "gvisor.hops.ops.com.ai/enabled"
+    "operator" "Equal"
+    "value" "true"
+    "effect" "NoSchedule"
+  ) }}
+{{- end }}
 {{- $automount := false }}
 {{- if hasKey $template "automountServiceAccountToken" }}{{- $automount = $template.automountServiceAccountToken }}{{- end }}
 
@@ -147,6 +166,7 @@
     "image" (printf "registry.k8s.io/agent-sandbox/sandbox-router-go:%s" $version)
     "allowedIngressNamespaces" $routerAllowedIngress
   )
+  "isolation" $isolation
   "sandboxTemplate" (dict
     "enabled" $templateEnabled
     "name" $templateName
