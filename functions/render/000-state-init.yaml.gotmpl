@@ -99,6 +99,7 @@
 {{- $containerPort := 8888 }}
 {{- if hasKey $template "containerPort" }}{{- $containerPort = $template.containerPort }}{{- end }}
 {{- $command := $template.command | default list }}
+{{- $initContainers := $template.initContainers | default list }}
 {{- $templateResources := $template.resources | default dict }}
 {{- if not $templateResources }}
   {{- if eq $isolation "nitro" }}
@@ -200,6 +201,7 @@
     "runtimeClassName" $runtimeClassName
     "image" $image
     "command" $command
+    "initContainers" $initContainers
     "containerName" $containerName
     "containerPort" $containerPort
     "resources" $templateResources

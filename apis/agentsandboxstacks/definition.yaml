@@ -123,6 +123,12 @@ spec:
                     type: array
                     items:
                       type: string
+                  initContainers:
+                    description: Optional init containers copied into the SandboxTemplate pod spec. Used when a sandbox must record evidence before the main container starts.
+                    type: array
+                    items:
+                      type: object
+                      x-kubernetes-preserve-unknown-fields: true
                   containerName:
                     description: Sandbox container name. Defaults to sandbox.
                     type: string

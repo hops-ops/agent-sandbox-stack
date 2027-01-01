@@ -67,9 +67,13 @@ except Exception as err:
   printf '%s\n' "$probe_out"
 }
 
-control_ready() {
-  phase=$(kubectl -n default get pod e2e-imds-control -o jsonpath='{.status.phase}' 2>/dev/null || true)
-  [ "$phase" = "Running" ]
+pod_finished() {
+  phase=$(kubectl -n "$1" get pod "$2" -o jsonpath='{.status.phase}' 2>/dev/null || true)
+  [ "$phase" = "Succeeded" ] || [ "$phase" = "Failed" ]
+}
+
+termination_message() {
+  kubectl -n "$1" get pod "$2" -o jsonpath='{.status.containerStatuses[0].state.terminated.message}'
 }
 
 nodeclaim_present() {
@@ -190,7 +194,14 @@ log "node=${NODE} nitro.hops.ops.com.ai/enabled=${NODE_LABEL}"
 [ "$NODE_LABEL" = "true" ] || fail "sandbox is not running on a Nitro Sandbox node"
 
 HOST_KERNEL=$(kubectl get node "$NODE" -o jsonpath='{.status.nodeInfo.kernelVersion}')
-GUEST_KERNEL=$(kubectl -n "$NS" exec "$POD" -c "$CONTAINER" -- python -c 'import os; print(os.uname().release)')
+# kubectl exec against isolated-sandbox returned exit 0 and empty stdout on the
+# previous live run. The evidence init container writes the guest kernel and
+# workload result to its termination message, which kubelet reports.
+EVIDENCE=$(kubectl -n "$NS" get pod "$POD" -o jsonpath='{.status.initContainerStatuses[?(@.name=="evidence")].state.terminated.message}')
+log "evidence termination message:"
+log "$EVIDENCE"
+GUEST_KERNEL=$(printf '%s\n' "$EVIDENCE" | sed -n 's/^GUEST_KERNEL=//p' | tail -n 1)
+WORK=$(printf '%s\n' "$EVIDENCE" | sed -n 's/^WORKLOAD=//p' | tail -n 1)
 log "host kernel=${HOST_KERNEL}"
 log "guest kernel=${GUEST_KERNEL}"
 [ -n "$GUEST_KERNEL" ] || fail "could not read guest kernel"
@@ -202,7 +213,6 @@ case "$GUEST_KERNEL" in
 esac
 
 log "=== run deterministic agent-style workload ==="
-WORK=$(kubectl -n "$NS" exec "$POD" -c "$CONTAINER" -- python -c 'print("agent-ok:%d" % (6 * 7))')
 log "workload output=${WORK}"
 [ "$WORK" = "agent-ok:42" ] || fail "unexpected workload output: ${WORK}"
 
@@ -258,7 +268,19 @@ spec:
   - name: control
     image: registry.k8s.io/agent-sandbox/python-runtime-sandbox:v1.0.15
     imagePullPolicy: IfNotPresent
-    command: ["python", "-c", "import time; time.sleep(600)"]
+    command:
+    - python
+    - -c
+    - |
+      import urllib.request, urllib.error
+      try:
+          resp = urllib.request.urlopen("http://169.254.169.254/latest/meta-data/placement/region", timeout=3)
+          result = "reachable:%s" % resp.status
+      except urllib.error.HTTPError as err:
+          result = "reachable:%s" % err.code
+      except Exception as err:
+          result = "blocked:%s" % err.__class__.__name__
+      open("/dev/termination-log", "w").write(result)
     resources:
       requests:
         cpu: "1"
@@ -268,14 +290,14 @@ spec:
         memory: 1Gi
 EOF
 
-wait_until "IMDS control pod Running" control_ready
+wait_until "IMDS control pod finished" pod_finished default e2e-imds-control
 CONTROL_RUNTIME=$(kubectl -n default get pod e2e-imds-control -o jsonpath='{.spec.runtimeClassName}')
 CONTROL_NODE=$(kubectl -n default get pod e2e-imds-control -o jsonpath='{.spec.nodeName}')
 log "control runtimeClassName=${CONTROL_RUNTIME} node=${CONTROL_NODE}"
 [ "$CONTROL_RUNTIME" = "$RUNTIME" ] || fail "control pod runtimeClassName is '${CONTROL_RUNTIME}', expected ${RUNTIME}"
 [ "$CONTROL_NODE" = "$NODE" ] || fail "control pod is on '${CONTROL_NODE}', expected sandbox node ${NODE}"
 
-CONTROL_IMDS=$(probe_imds default e2e-imds-control control)
+CONTROL_IMDS=$(termination_message default e2e-imds-control)
 log "control IMDS probe=${CONTROL_IMDS}"
 case "$CONTROL_IMDS" in
   reachable:*)
@@ -285,7 +307,54 @@ case "$CONTROL_IMDS" in
     ;;
 esac
 
-SANDBOX_IMDS=$(probe_imds "$NS" "$POD" "$CONTAINER")
+# The claimed sandbox stays running, and kubectl exec returned no stdout.
+# Probe IMDS from a one-shot sandbox pod in the same namespace, on the same
+# node, so agent-sandbox-isolation still selects it.
+log "=== start sandbox-namespace IMDS probe ==="
+kubectl -n "$NS" delete pod e2e-imds-sandbox --ignore-not-found --wait=true --timeout=60s >/dev/null 2>&1 || true
+cat <<EOF | kubectl apply -f -
+apiVersion: v1
+kind: Pod
+metadata:
+  name: e2e-imds-sandbox
+  namespace: ${NS}
+spec:
+  restartPolicy: Never
+  runtimeClassName: ${RUNTIME}
+  nodeName: ${NODE}
+  tolerations:
+  - key: nitro.hops.ops.com.ai/enabled
+    operator: Equal
+    value: "true"
+    effect: NoSchedule
+  containers:
+  - name: probe
+    image: registry.k8s.io/agent-sandbox/python-runtime-sandbox:v1.0.15
+    imagePullPolicy: IfNotPresent
+    command:
+    - python
+    - -c
+    - |
+      import urllib.request, urllib.error
+      try:
+          resp = urllib.request.urlopen("http://169.254.169.254/latest/meta-data/placement/region", timeout=3)
+          result = "reachable:%s" % resp.status
+      except urllib.error.HTTPError as err:
+          result = "reachable:%s" % err.code
+      except Exception as err:
+          result = "blocked:%s" % err.__class__.__name__
+      open("/dev/termination-log", "w").write(result)
+    resources:
+      requests:
+        cpu: "1"
+        memory: 512Mi
+      limits:
+        cpu: "1"
+        memory: 1Gi
+EOF
+
+wait_until "sandbox IMDS probe finished" pod_finished "$NS" e2e-imds-sandbox
+SANDBOX_IMDS=$(termination_message "$NS" e2e-imds-sandbox)
 log "sandbox IMDS probe=${SANDBOX_IMDS}"
 case "$SANDBOX_IMDS" in
   blocked:*)

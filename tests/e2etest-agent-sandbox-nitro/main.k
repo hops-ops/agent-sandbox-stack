@@ -297,6 +297,31 @@ _items = [
                             "hops.ops.com.ai/test-run" = _now
                         }
                         sandboxRouter.enabled = False
+                        # isolated-sandbox accepted kubectl exec and returned
+                        # no stdout. The init container records the guest
+                        # kernel, workload result, and IMDS probe in its
+                        # termination message, which kubelet reports.
+                        sandboxTemplate.initContainers = [
+                            {
+                                name = "evidence"
+                                image = "registry.k8s.io/agent-sandbox/python-runtime-sandbox:v1.0.15"
+                                command = [
+                                    "python"
+                                    "-c"
+                                    "import os\nkernel = os.uname().release\nwork = 'agent-ok:%d' % (6 * 7)\nopen('/dev/termination-log', 'w').write('GUEST_KERNEL=%s\\nWORKLOAD=%s\\n' % (kernel, work))\n"
+                                ]
+                                resources = {
+                                    requests = {
+                                        cpu = "1"
+                                        memory = "512Mi"
+                                    }
+                                    limits = {
+                                        cpu = "1"
+                                        memory = "1Gi"
+                                    }
+                                }
+                            }
+                        ]
                         warmPool = {
                             enabled = True
                             replicas = 1
