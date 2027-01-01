@@ -272,14 +272,22 @@ spec:
     - python
     - -c
     - |
-      import urllib.request, urllib.error
+      import os, socket
+      # Nitro Sandboxes answer 169.254.169.254 from a local IMDSv2 surrogate,
+      # so that address never crosses the host NetworkPolicy. Probe the
+      # Kubernetes API instead. The sandbox namespace policy denies that
+      # cluster address, and a control pod outside the namespace can reach it.
+      host = os.environ["KUBERNETES_SERVICE_HOST"]
+      port = int(os.environ.get("KUBERNETES_SERVICE_PORT_HTTPS") or os.environ.get("KUBERNETES_SERVICE_PORT") or "443")
+      sock = socket.socket()
+      sock.settimeout(3)
       try:
-          resp = urllib.request.urlopen("http://169.254.169.254/latest/meta-data/placement/region", timeout=3)
-          result = "reachable:%s" % resp.status
-      except urllib.error.HTTPError as err:
-          result = "reachable:%s" % err.code
+          sock.connect((host, port))
+          result = "reachable"
       except Exception as err:
           result = "blocked:%s" % err.__class__.__name__
+      finally:
+          sock.close()
       open("/dev/termination-log", "w").write(result)
     resources:
       requests:
@@ -297,13 +305,13 @@ log "control runtimeClassName=${CONTROL_RUNTIME} node=${CONTROL_NODE}"
 [ "$CONTROL_RUNTIME" = "$RUNTIME" ] || fail "control pod runtimeClassName is '${CONTROL_RUNTIME}', expected ${RUNTIME}"
 [ "$CONTROL_NODE" = "$NODE" ] || fail "control pod is on '${CONTROL_NODE}', expected sandbox node ${NODE}"
 
-CONTROL_IMDS=$(termination_message default e2e-imds-control)
-log "control IMDS probe=${CONTROL_IMDS}"
-case "$CONTROL_IMDS" in
-  reachable:*)
+CONTROL_API=$(termination_message default e2e-imds-control)
+log "control API probe=${CONTROL_API}"
+case "$CONTROL_API" in
+  reachable*)
     ;;
   *)
-    fail "control pod without the sandbox NetworkPolicy could not reach IMDS (${CONTROL_IMDS}); sandbox timeout would not prove the policy"
+    fail "control pod without the sandbox NetworkPolicy could not reach the Kubernetes API (${CONTROL_API}); sandbox failure would not prove the policy"
     ;;
 esac
 
@@ -335,20 +343,24 @@ spec:
     - python
     - -c
     - |
-      import time, urllib.request, urllib.error
+      import os, socket, time
       # VPC CNI starts a new pod with default allow until the node agent
       # programs the NetworkPolicy. Wait, then retry, before treating a
-      # reachable IMDS response as a policy failure.
+      # reachable API response as a policy failure.
+      host = os.environ["KUBERNETES_SERVICE_HOST"]
+      port = int(os.environ.get("KUBERNETES_SERVICE_PORT_HTTPS") or os.environ.get("KUBERNETES_SERVICE_PORT") or "443")
       result = "blocked:not-run"
       for attempt in range(4):
           time.sleep(20)
+          sock = socket.socket()
+          sock.settimeout(3)
           try:
-              resp = urllib.request.urlopen("http://169.254.169.254/latest/meta-data/placement/region", timeout=3)
-              result = "reachable:%s" % resp.status
-          except urllib.error.HTTPError as err:
-              result = "reachable:%s" % err.code
+              sock.connect((host, port))
+              result = "reachable"
           except Exception as err:
               result = "blocked:%s" % err.__class__.__name__
+          finally:
+              sock.close()
           if result.startswith("blocked:"):
               break
       open("/dev/termination-log", "w").write(result)
@@ -362,17 +374,17 @@ spec:
 EOF
 
 wait_until "sandbox IMDS probe finished" pod_finished "$NS" e2e-imds-sandbox
-SANDBOX_IMDS=$(termination_message "$NS" e2e-imds-sandbox)
-log "sandbox IMDS probe=${SANDBOX_IMDS}"
-case "$SANDBOX_IMDS" in
+SANDBOX_API=$(termination_message "$NS" e2e-imds-sandbox)
+log "sandbox API probe=${SANDBOX_API}"
+case "$SANDBOX_API" in
   blocked:*)
-    log "NetworkPolicy guarantee: control pod reached IMDS (${CONTROL_IMDS}) and sandbox IMDS is blocked (${SANDBOX_IMDS})"
+    log "NetworkPolicy guarantee: control pod reached the Kubernetes API (${CONTROL_API}) and sandbox API access is blocked (${SANDBOX_API})"
     ;;
-  reachable:*)
-    fail "sandbox reached 169.254.169.254 (${SANDBOX_IMDS}) while NetworkPolicy is enforced"
+  reachable*)
+    fail "sandbox reached the Kubernetes API (${SANDBOX_API}) while NetworkPolicy is enforced"
     ;;
   *)
-    fail "sandbox IMDS probe did not run (${SANDBOX_IMDS})"
+    fail "sandbox API probe did not run (${SANDBOX_API})"
     ;;
 esac
 
