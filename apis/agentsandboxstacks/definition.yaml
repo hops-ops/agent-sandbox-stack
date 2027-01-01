@@ -14,7 +14,7 @@ spec:
     served: true
     schema:
       openAPIV3Schema:
-        description: AgentSandboxStack installs kubernetes-sigs/agent-sandbox and optional Kata-backed warm pools for isolated AI agents.
+        description: AgentSandboxStack installs kubernetes-sigs/agent-sandbox and optional Kata-backed or Nitro Sandbox warm pools for isolated AI agents.
         type: object
         properties:
           spec:
@@ -24,6 +24,13 @@ spec:
               clusterName:
                 description: Name of the target cluster. Used as default for kubernetesProviderConfigRef.name and resource naming.
                 type: string
+              isolation:
+                description: Sandbox isolation backend. kata keeps the existing kata-clh defaults. nitro selects the isolated-sandbox RuntimeClass from hops-ops/nitro-sandbox-stack. Defaults to kata.
+                type: string
+                enum:
+                - kata
+                - nitro
+                default: kata
               managementPolicies:
                 description: Management policies for all composed resources. Defaults to ["*"].
                 type: array
@@ -106,7 +113,7 @@ spec:
                     description: SandboxTemplate name. Defaults to default.
                     type: string
                   runtimeClassName:
-                    description: Pod runtimeClassName. Defaults to kata-clh. Override for kata-qemu, gvisor, or other RuntimeClasses.
+                    description: Pod runtimeClassName. Defaults to kata-clh when isolation is kata, and to isolated-sandbox when isolation is nitro. Override for kata-qemu, gvisor, confidential-sandbox, or other RuntimeClasses.
                     type: string
                   image:
                     description: Sandbox container image. Defaults to registry.k8s.io/agent-sandbox/python-runtime-sandbox:v1.0.15.
@@ -123,16 +130,16 @@ spec:
                     description: Sandbox container port. Defaults to 8888, matching the upstream Python runtime example.
                     type: integer
                   resources:
-                    description: Sandbox container CPU, memory, and ephemeral-storage requests and limits.
+                    description: Sandbox container CPU, memory, and ephemeral-storage requests and limits. Kata defaults request 250m CPU and 512Mi memory. Nitro defaults request 1 CPU and 512Mi memory, because Nitro Sandbox size is taken from requests.
                     type: object
                     x-kubernetes-preserve-unknown-fields: true
                   nodeSelector:
-                    description: Node selector for sandbox pods. Set this to match hops-ops/kata-stack node labels.
+                    description: Node selector for sandbox pods. Kata callers set this to match hops-ops/kata-stack node labels. When isolation is nitro and this is omitted, the template selects Nitro Sandbox nodes.
                     type: object
                     additionalProperties:
                       type: string
                   tolerations:
-                    description: Tolerations for sandbox pods. Set this to match hops-ops/kata-stack taints.
+                    description: Tolerations for sandbox pods. Kata callers set this to match hops-ops/kata-stack taints. When isolation is nitro and this is omitted, the template tolerates the Nitro Sandbox node taint.
                     type: array
                     items:
                       type: object

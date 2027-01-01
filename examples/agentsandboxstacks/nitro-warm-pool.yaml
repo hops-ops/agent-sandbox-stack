@@ -1,0 +1,36 @@
+apiVersion: hops.ops.com.ai/v1alpha1
+kind: AgentSandboxStack
+metadata:
+  name: agent-sandbox
+  namespace: default
+spec:
+  clusterName: production-cluster
+  isolation: nitro
+  sandboxNamespace: agent-sandboxes
+  sandboxRouter:
+    enabled: true
+  # Nodes and the isolated-sandbox RuntimeClass come from
+  # hops-ops/nitro-sandbox-stack. isolation: nitro selects that RuntimeClass,
+  # the Nitro node labels, and the permanent Nitro taint when those fields
+  # are omitted. Sandbox size comes from these requests.
+  sandboxTemplate:
+    enabled: true
+    automountServiceAccountToken: false
+    resources:
+      requests:
+        cpu: "1"
+        memory: 512Mi
+      limits:
+        cpu: "1"
+        memory: 1Gi
+  warmPool:
+    enabled: true
+    replicas: 3
+    updateStrategy: Recreate
+  networkPolicy:
+    enabled: true
+    allowDNS: true
+    allowInternet: true
+    denyIMDS: true
+    egressCIDRs:
+    - 203.0.113.0/24

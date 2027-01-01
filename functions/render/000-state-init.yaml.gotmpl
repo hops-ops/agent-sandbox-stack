@@ -68,6 +68,11 @@
 {{- if hasKey $warmPool "replicas" }}{{- $warmPoolReplicas = $warmPool.replicas }}{{- end }}
 {{- $warmPoolStrategy := $warmPool.updateStrategy | default "OnReplenish" }}
 
+{{- $isolation := $spec.isolation | default "kata" }}
+{{- if and (ne $isolation "kata") (ne $isolation "nitro") }}
+  {{- fail "spec.isolation must be kata or nitro" }}
+{{- end }}
+
 {{- $template := $spec.sandboxTemplate | default dict }}
 {{- $templateEnabled := false }}
 {{- if hasKey $template "enabled" }}{{- $templateEnabled = $template.enabled }}{{- end }}
@@ -80,7 +85,15 @@
 {{- end }}
 
 {{- $templateName := $template.name | default "default" }}
-{{- $runtimeClassName := $template.runtimeClassName | default "kata-clh" }}
+{{- $runtimeClassName := "" }}
+{{- if hasKey $template "runtimeClassName" }}{{- $runtimeClassName = $template.runtimeClassName }}{{- end }}
+{{- if not $runtimeClassName }}
+  {{- if eq $isolation "nitro" }}
+    {{- $runtimeClassName = "isolated-sandbox" }}
+  {{- else }}
+    {{- $runtimeClassName = "kata-clh" }}
+  {{- end }}
+{{- end }}
 {{- $image := $template.image | default (printf "registry.k8s.io/agent-sandbox/python-runtime-sandbox:%s" $version) }}
 {{- $containerName := $template.containerName | default "sandbox" }}
 {{- $containerPort := 8888 }}
@@ -88,13 +101,36 @@
 {{- $command := $template.command | default list }}
 {{- $templateResources := $template.resources | default dict }}
 {{- if not $templateResources }}
-  {{- $templateResources = dict
-    "requests" (dict "cpu" "250m" "memory" "512Mi" "ephemeral-storage" "1Gi")
-    "limits" (dict "cpu" "1" "memory" "1Gi" "ephemeral-storage" "2Gi")
-  }}
+  {{- if eq $isolation "nitro" }}
+    # Nitro Sandbox size comes from pod requests. vCPU is the CPU request
+    # rounded up, and memory is the memory request plus RuntimeClass overhead.
+    {{- $templateResources = dict
+      "requests" (dict "cpu" "1" "memory" "512Mi")
+      "limits" (dict "cpu" "1" "memory" "1Gi")
+    }}
+  {{- else }}
+    {{- $templateResources = dict
+      "requests" (dict "cpu" "250m" "memory" "512Mi" "ephemeral-storage" "1Gi")
+      "limits" (dict "cpu" "1" "memory" "1Gi" "ephemeral-storage" "2Gi")
+    }}
+  {{- end }}
 {{- end }}
 {{- $nodeSelector := $template.nodeSelector | default dict }}
 {{- $tolerations := $template.tolerations | default list }}
+{{- if and (eq $isolation "nitro") (not $nodeSelector) }}
+  {{- $nodeSelector = dict
+    "nitro.hops.ops.com.ai/enabled" "true"
+    "eks.amazonaws.com/nitro-sandbox" "true"
+  }}
+{{- end }}
+{{- if and (eq $isolation "nitro") (eq (len $tolerations) 0) }}
+  {{- $tolerations = list (dict
+    "key" "nitro.hops.ops.com.ai/enabled"
+    "operator" "Equal"
+    "value" "true"
+    "effect" "NoSchedule"
+  ) }}
+{{- end }}
 {{- $automount := false }}
 {{- if hasKey $template "automountServiceAccountToken" }}{{- $automount = $template.automountServiceAccountToken }}{{- end }}
 
@@ -147,6 +183,7 @@
     "image" (printf "registry.k8s.io/agent-sandbox/sandbox-router-go:%s" $version)
     "allowedIngressNamespaces" $routerAllowedIngress
   )
+  "isolation" $isolation
   "sandboxTemplate" (dict
     "enabled" $templateEnabled
     "name" $templateName
