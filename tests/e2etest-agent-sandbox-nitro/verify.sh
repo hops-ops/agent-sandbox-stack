@@ -335,14 +335,22 @@ spec:
     - python
     - -c
     - |
-      import urllib.request, urllib.error
-      try:
-          resp = urllib.request.urlopen("http://169.254.169.254/latest/meta-data/placement/region", timeout=3)
-          result = "reachable:%s" % resp.status
-      except urllib.error.HTTPError as err:
-          result = "reachable:%s" % err.code
-      except Exception as err:
-          result = "blocked:%s" % err.__class__.__name__
+      import time, urllib.request, urllib.error
+      # VPC CNI starts a new pod with default allow until the node agent
+      # programs the NetworkPolicy. Wait, then retry, before treating a
+      # reachable IMDS response as a policy failure.
+      result = "blocked:not-run"
+      for attempt in range(4):
+          time.sleep(20)
+          try:
+              resp = urllib.request.urlopen("http://169.254.169.254/latest/meta-data/placement/region", timeout=3)
+              result = "reachable:%s" % resp.status
+          except urllib.error.HTTPError as err:
+              result = "reachable:%s" % err.code
+          except Exception as err:
+              result = "blocked:%s" % err.__class__.__name__
+          if result.startswith("blocked:"):
+              break
       open("/dev/termination-log", "w").write(result)
     resources:
       requests:
