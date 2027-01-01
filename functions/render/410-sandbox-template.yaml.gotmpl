@@ -42,6 +42,10 @@ spec:
             tolerations:
               {{- toYaml $t.tolerations | nindent 14 }}
             {{- end }}
+            {{- if $t.initContainers }}
+            initContainers:
+              {{- toYaml $t.initContainers | nindent 14 }}
+            {{- end }}
             containers:
             - name: {{ $t.containerName | quote }}
               image: {{ $t.image | quote }}

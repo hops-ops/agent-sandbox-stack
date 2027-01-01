@@ -11,11 +11,15 @@ AgentSandboxStack installs the upstream controller and CRDs, then applies hops-o
 - Controller and CRDs from the recommended release manifest `sandbox-with-extensions.yaml`
 - `Sandbox`, `SandboxTemplate`, `SandboxClaim`, and `SandboxWarmPool` at `v1beta1`
 - Optional Go `sandbox-router` for SDK traffic when direct pod port-forwarding is unavailable
-- Opt-in `SandboxTemplate` and `SandboxWarmPool` with `runtimeClassName: kata-clh`
+- Opt-in `SandboxTemplate` and `SandboxWarmPool`. `spec.isolation` defaults to `kata` and uses `runtimeClassName: kata-clh`. `isolation: nitro` uses `isolated-sandbox`.
 - Opt-in sandbox namespace NetworkPolicy that denies RFC1918 and IMDS egress
 - `automountServiceAccountToken: false` on the default template
 
 Kata runtime classes and nested-virtualization nodes come from `hops-ops/kata-stack` v0.0.2. Set `spec.sandboxTemplate.nodeSelector` to `kata.hops.ops.com.ai/enabled=true` and tolerate the permanent node taint `kata.hops.ops.com.ai/enabled=true:NoSchedule`. KataStack labels those nodes for the kata-deploy 4.5 RuntimeClass selectors and uses a separate startup taint, `kata.hops.ops.com.ai/enabled-not-ready`, which kata-deploy removes after the runtime is ready.
+
+Nitro Sandboxes come from `hops-ops/nitro-sandbox-stack`. Set `spec.isolation: nitro` to select `runtimeClassName: isolated-sandbox`. When `sandboxTemplate.nodeSelector` and `tolerations` are omitted, the template selects `nitro.hops.ops.com.ai/enabled=true` and `eks.amazonaws.com/nitro-sandbox=true`, and tolerates `nitro.hops.ops.com.ai/enabled=true:NoSchedule`. Nitro Sandboxes require Kubernetes 1.36 or later. `hops-ops/aws-platform` and `hops-ops/aws-eks-cluster` examples still default to 1.35, so those clusters need an upgrade before this backend can run.
+
+Nitro Sandbox size comes from pod requests, not limits. vCPU is the CPU request rounded up, and memory is the memory request plus the RuntimeClass overhead (`256Mi` for `isolated-sandbox`, `512Mi` for `confidential-sandbox`). A node caps total sandbox count and total sandbox vCPUs at 5 times the node vCPU count. The Nitro template defaults request `cpu: "1"` and `memory: 512Mi`.
 
 ## What Gets Deployed
 
@@ -94,6 +98,34 @@ spec:
 
 `warmPool.enabled: true` also creates the default `SandboxTemplate`. Set `runtimeClassName` to `kata-qemu` or `gvisor` when those RuntimeClasses are installed.
 
+## Nitro warm pool
+
+```yaml
+apiVersion: hops.ops.com.ai/v1alpha1
+kind: AgentSandboxStack
+metadata:
+  name: agent-sandbox
+  namespace: default
+spec:
+  clusterName: production-cluster
+  isolation: nitro
+  sandboxTemplate:
+    enabled: true
+    resources:
+      requests:
+        cpu: "1"
+        memory: 512Mi
+  warmPool:
+    enabled: true
+    replicas: 3
+  networkPolicy:
+    enabled: true
+```
+
+Install `NitroSandboxStack` on the same cluster first. `isolation: nitro` does not install that package, and it does not create the first Nitro node.
+
+A warm-pool sandbox requests `eks.amazonaws.com/nitro-sandbox`. Karpenter cannot provision a node from that extended resource until a Nitro node has already advertised it. Before the warm pool can schedule, create a seed pod that selects `nitro.hops.ops.com.ai/enabled=true`, tolerates both the permanent taint and the startup taint `nitro.hops.ops.com.ai/enabled-not-ready=true:NoSchedule`, and does not request `eks.amazonaws.com/nitro-sandbox`. The live Nitro e2e uses that launcher pod.
+
 ## Network isolation
 
 When `spec.networkPolicy.enabled` is true, the stack creates a namespace NetworkPolicy and sets matching `SandboxTemplate.spec.networkPolicy` rules:
@@ -114,7 +146,7 @@ make e2e
 
 ## End-to-end test
 
-`tests/e2etest-agent-sandbox` creates a real EKS cluster in the hops-test account with `ghcr.io/hops-ops/aws-eks-cluster:v0.10.1` (self-managed OSS Karpenter, not Auto Mode). It then applies `ghcr.io/hops-ops/kata-stack:v0.0.2` with `karpenter.enabled`, so KataStack creates the nested-virt `EC2NodeClass` and NodePool `hops-kata`. Those nodes are amd64 Intel `*7i`/`*8i` instances with `cpuOptions.nestedVirtualization: enabled`, the labels kata-deploy 4.5 RuntimeClasses require, the permanent taint `kata.hops.ops.com.ai/enabled=true:NoSchedule`, and the startup taint `kata.hops.ops.com.ai/enabled-not-ready=true:NoSchedule`. AgentSandboxStack is then applied with a Kata-backed warm pool and NetworkPolicy isolation. The sandbox template selects `kata.hops.ops.com.ai/enabled=true`, tolerates the permanent taint, uses `runtimeClassName: kata-clh`, and runs the multi-arch `python-runtime-sandbox` image. A sandbox is claimed from that pool, and a deterministic Python workload runs in the claimed sandbox.
+`tests/e2etest-agent-sandbox` creates a real EKS cluster in the hops-test account with `ghcr.io/hops-ops/aws-eks-cluster:v0.10.1` (self-managed OSS Karpenter, not Auto Mode). It then applies `ghcr.io/hops-ops/kata-stack:v0.0.2` with `karpenter.enabled`, so KataStack creates the nested-virt `EC2NodeClass` and NodePool `hops-kata`. `tests/e2etest-agent-sandbox-nitro` runs after that cluster is gone. It creates a Kubernetes 1.36 cluster, installs the NitroSandboxStack package published by the nitro-sandbox-stack pull request, and claims a warm-pool sandbox with `isolation: nitro`. The Nitro verifier uses the same warm-pool, guest-kernel, workload, and NetworkPolicy checks as the Kata verifier. Nitro Sandboxes answer `169.254.169.254` from a local IMDSv2 surrogate, so that address does not cross the host NetworkPolicy. The Nitro test proves isolation by requiring a control pod on the same node to reach the Kubernetes API, and a sandbox-namespace pod to be blocked from it. It also requests an IMDSv2 token inside the claimed sandbox and reads `/latest/meta-data/iam/security-credentials/` and `/latest/meta-data/instance-id`. Those paths must not return the node role credentials or the host instance id. AWS documents that the surrogate returns 404 for every path except placement and partition: https://docs.aws.amazon.com/eks/latest/userguide/sandboxing-metadata-credentials.html. Those nodes are amd64 Intel `*7i`/`*8i` instances with `cpuOptions.nestedVirtualization: enabled`, the labels kata-deploy 4.5 RuntimeClasses require, the permanent taint `kata.hops.ops.com.ai/enabled=true:NoSchedule`, and the startup taint `kata.hops.ops.com.ai/enabled-not-ready=true:NoSchedule`. AgentSandboxStack is then applied with a Kata-backed warm pool and NetworkPolicy isolation. The sandbox template selects `kata.hops.ops.com.ai/enabled=true`, tolerates the permanent taint, uses `runtimeClassName: kata-clh`, and runs the multi-arch `python-runtime-sandbox` image. A sandbox is claimed from that pool, and a deterministic Python workload runs in the claimed sandbox.
 
 The live test proves:
 

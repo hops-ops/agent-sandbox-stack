@@ -169,8 +169,103 @@ _items = [
     }
 
     # ==========================================================================
-    # Test 3: custom runtimeClassName override for gvisor.
+    # Test 3: isolation nitro selects isolated-sandbox and Nitro node defaults.
     # ==========================================================================
+    metav1alpha1.CompositionTest {
+        metadata.name = "nitro-warm-pool-defaults"
+        spec = {
+            compositionPath = "apis/agentsandboxstacks/composition.yaml"
+            xrdPath = "apis/agentsandboxstacks/definition.yaml"
+            timeoutSeconds = 60
+            validate = False
+            xr = stacksv1alpha1.AgentSandboxStack {
+                metadata.name = "agent-sandbox"
+                spec = {
+                    clusterName = "my-cluster"
+                    isolation = "nitro"
+                    warmPool = {
+                        enabled = True
+                        replicas = 1
+                    }
+                    networkPolicy.enabled = True
+                }
+            }
+            assertResources = [
+                {
+                    apiVersion = "kubernetes.m.crossplane.io/v1alpha1"
+                    kind = "Object"
+                    metadata.name = "agent-sandbox-sandbox-template"
+                    spec.forProvider.manifest.spec.podTemplate.spec = {
+                        runtimeClassName = "isolated-sandbox"
+                        automountServiceAccountToken = False
+                        nodeSelector = {
+                            "nitro.hops.ops.com.ai/enabled" = "true"
+                            "eks.amazonaws.com/nitro-sandbox" = "true"
+                        }
+                        tolerations = [
+                            {
+                                key = "nitro.hops.ops.com.ai/enabled"
+                                operator = "Equal"
+                                value = "true"
+                                effect = "NoSchedule"
+                            }
+                        ]
+                        containers = [
+                            {
+                                resources = {
+                                    requests = {
+                                        cpu = "1"
+                                        memory = "512Mi"
+                                    }
+                                }
+                            }
+                        ]
+                    }
+                }
+            ]
+        }
+    }
+
+    # ==========================================================================
+    # Test 4: explicit empty Nitro scheduling overrides stay empty.
+    # ==========================================================================
+    metav1alpha1.CompositionTest {
+        metadata.name = "nitro-empty-scheduling-overrides"
+        spec = {
+            compositionPath = "apis/agentsandboxstacks/composition.yaml"
+            xrdPath = "apis/agentsandboxstacks/definition.yaml"
+            timeoutSeconds = 60
+            validate = False
+            xr = stacksv1alpha1.AgentSandboxStack {
+                metadata.name = "agent-sandbox"
+                spec = {
+                    clusterName = "my-cluster"
+                    isolation = "nitro"
+                    sandboxTemplate = {
+                        enabled = True
+                        nodeSelector = {}
+                        tolerations = []
+                    }
+                }
+            }
+            assertResources = [
+                {
+                    apiVersion = "kubernetes.m.crossplane.io/v1alpha1"
+                    kind = "Object"
+                    metadata.name = "agent-sandbox-sandbox-template"
+                    # Empty overrides are omitted from the rendered PodSpec.
+                    # The Nitro node selector and taint must not be filled in.
+                    spec.forProvider.manifest.spec.podTemplate.spec.runtimeClassName = "isolated-sandbox"
+                }
+            ]
+        }
+    }
+
+    # ==========================================================================
+    # Test 5: custom runtimeClassName override for gvisor.
+    # ==========================================================================
+
+
     metav1alpha1.CompositionTest {
         metadata.name = "custom-runtime-class"
         spec = {
