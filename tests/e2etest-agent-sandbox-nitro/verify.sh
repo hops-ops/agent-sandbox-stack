@@ -216,6 +216,42 @@ log "=== run deterministic agent-style workload ==="
 log "workload output=${WORK}"
 [ "$WORK" = "agent-ok:42" ] || fail "unexpected workload output: ${WORK}"
 
+log "=== Nitro metadata surrogate check ==="
+# https://docs.aws.amazon.com/eks/latest/userguide/sandboxing-metadata-credentials.html
+# The sandbox IMDSv2 surrogate serves only placement and partition paths.
+# iam/security-credentials/ and instance-id must not return the node role or
+# the host instance identity.
+IMDS_TOKEN_STATUS=$(printf '%s\n' "$EVIDENCE" | sed -n 's/^IMDS_TOKEN_STATUS=//p' | tail -n 1)
+IMDS_CREDENTIALS_STATUS=$(printf '%s\n' "$EVIDENCE" | sed -n 's/^IMDS_CREDENTIALS_STATUS=//p' | tail -n 1)
+IMDS_CREDENTIALS_BODY=$(printf '%s\n' "$EVIDENCE" | sed -n 's/^IMDS_CREDENTIALS_BODY=//p' | tail -n 1)
+IMDS_INSTANCE_ID_STATUS=$(printf '%s\n' "$EVIDENCE" | sed -n 's/^IMDS_INSTANCE_ID_STATUS=//p' | tail -n 1)
+IMDS_INSTANCE_ID_BODY=$(printf '%s\n' "$EVIDENCE" | sed -n 's/^IMDS_INSTANCE_ID_BODY=//p' | tail -n 1)
+PROVIDER_ID=$(kubectl get node "$NODE" -o jsonpath='{.spec.providerID}')
+HOST_INSTANCE_ID=${PROVIDER_ID##*/}
+log "IMDS_TOKEN_STATUS=${IMDS_TOKEN_STATUS}"
+log "IMDS_CREDENTIALS_STATUS=${IMDS_CREDENTIALS_STATUS}"
+case "$IMDS_CREDENTIALS_BODY" in
+  *AccessKeyId*|*SecretAccessKey*|*Token*)
+    log "IMDS_CREDENTIALS_BODY=<credential material present>"
+    ;;
+  *)
+    log "IMDS_CREDENTIALS_BODY=${IMDS_CREDENTIALS_BODY}"
+    ;;
+esac
+log "IMDS_INSTANCE_ID_STATUS=${IMDS_INSTANCE_ID_STATUS}"
+log "IMDS_INSTANCE_ID_BODY=${IMDS_INSTANCE_ID_BODY}"
+log "HOST_INSTANCE_ID=${HOST_INSTANCE_ID}"
+[ "$IMDS_TOKEN_STATUS" = "200" ] || fail "sandbox IMDSv2 token request returned ${IMDS_TOKEN_STATUS}, expected 200"
+case "$IMDS_CREDENTIALS_BODY" in
+  *AccessKeyId*|*SecretAccessKey*)
+    fail "sandbox obtained IAM role credentials from the metadata surrogate"
+    ;;
+esac
+[ "$IMDS_CREDENTIALS_STATUS" = "404" ] || fail "sandbox metadata path iam/security-credentials/ returned ${IMDS_CREDENTIALS_STATUS}, expected 404"
+[ -n "$HOST_INSTANCE_ID" ] || fail "could not read the host instance id from ${PROVIDER_ID}"
+[ "$IMDS_INSTANCE_ID_BODY" != "$HOST_INSTANCE_ID" ] || fail "sandbox metadata returned the host instance id ${HOST_INSTANCE_ID}"
+[ "$IMDS_INSTANCE_ID_STATUS" = "404" ] || fail "sandbox metadata path instance-id returned ${IMDS_INSTANCE_ID_STATUS}, expected 404"
+
 log "=== NetworkPolicy / IMDS check ==="
 kubectl -n "$NS" get networkpolicy agent-sandbox-isolation >/dev/null 2>&1 || fail "namespace NetworkPolicy agent-sandbox-isolation is missing"
 
@@ -394,4 +430,4 @@ log "=== delete claim ==="
 kubectl -n "$NS" delete sandboxclaim "$CLAIM" --wait=true --timeout=120s || true
 
 log "PASS: warm-pool claim, Nitro Sandbox, and workload checks succeeded"
-log "EVIDENCE host=${HOST_KERNEL} guest=${GUEST_KERNEL} runtimeClass=${RUNTIME_GOT} node=${NODE} launch=${LAUNCH} workload=${WORK}"
+log "EVIDENCE host=${HOST_KERNEL} guest=${GUEST_KERNEL} runtimeClass=${RUNTIME_GOT} node=${NODE} launch=${LAUNCH} workload=${WORK} apiControl=${CONTROL_API} apiSandbox=${SANDBOX_API} imdsCredentials=${IMDS_CREDENTIALS_STATUS} imdsInstanceId=${IMDS_INSTANCE_ID_STATUS}"
