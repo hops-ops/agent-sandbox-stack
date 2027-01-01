@@ -122,7 +122,9 @@ spec:
     enabled: true
 ```
 
-Install `NitroSandboxStack` on the same cluster first. `isolation: nitro` does not install that package.
+Install `NitroSandboxStack` on the same cluster first. `isolation: nitro` does not install that package, and it does not create the first Nitro node.
+
+A warm-pool sandbox requests `eks.amazonaws.com/nitro-sandbox`. Karpenter cannot provision a node from that extended resource until a Nitro node has already advertised it. Before the warm pool can schedule, create a seed pod that selects `nitro.hops.ops.com.ai/enabled=true`, tolerates both the permanent taint and the startup taint `nitro.hops.ops.com.ai/enabled-not-ready=true:NoSchedule`, and does not request `eks.amazonaws.com/nitro-sandbox`. The live Nitro e2e uses that launcher pod.
 
 ## Network isolation
 

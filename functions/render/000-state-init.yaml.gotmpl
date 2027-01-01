@@ -115,15 +115,25 @@
     }}
   {{- end }}
 {{- end }}
-{{- $nodeSelector := $template.nodeSelector | default dict }}
-{{- $tolerations := $template.tolerations | default list }}
-{{- if and (eq $isolation "nitro") (not $nodeSelector) }}
+{{- $nodeSelector := dict }}
+{{- $nodeSelectorSet := false }}
+{{- if hasKey $template "nodeSelector" }}
+  {{- $nodeSelector = $template.nodeSelector | default dict }}
+  {{- $nodeSelectorSet = true }}
+{{- end }}
+{{- $tolerations := list }}
+{{- $tolerationsSet := false }}
+{{- if hasKey $template "tolerations" }}
+  {{- $tolerations = $template.tolerations | default list }}
+  {{- $tolerationsSet = true }}
+{{- end }}
+{{- if and (eq $isolation "nitro") (not $nodeSelectorSet) }}
   {{- $nodeSelector = dict
     "nitro.hops.ops.com.ai/enabled" "true"
     "eks.amazonaws.com/nitro-sandbox" "true"
   }}
 {{- end }}
-{{- if and (eq $isolation "nitro") (eq (len $tolerations) 0) }}
+{{- if and (eq $isolation "nitro") (not $tolerationsSet) }}
   {{- $tolerations = list (dict
     "key" "nitro.hops.ops.com.ai/enabled"
     "operator" "Equal"
